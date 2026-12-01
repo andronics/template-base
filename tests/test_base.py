@@ -153,6 +153,75 @@ def test_public_repositories_stay_hosted(base_src: Path, tmp_path: Path) -> None
     assert "CI_RUNNER" in header and "public repository always runs hosted" in header
 
 
+LIMIT = "${{ fromJSON(vars.CI_TIMEOUT_MINUTES || '15') }}"
+# Decision 0009, section 4: the scheduled template update never runs on a pull request: fixed limits.
+FIXED = {"template-update.yml": {"plan": 5, "update": 30}}
+
+
+def test_every_job_has_a_time_limit(base_src: Path, tmp_path: Path) -> None:
+    """Every rendered base job with runs-on carries timeout-minutes: the variable form in every job that
+    runs on a pull request (GUARDED), a fitted literal with a comment in the scheduled ones."""
+    copy(base_src, tmp_path, {**BASE, "personal_data_guard": True, "dependabot_automerge": "patch"})
+    workflows = tmp_path / ".github/workflows"
+    for name, jobs in GUARDED.items():
+        parsed = yaml.safe_load((workflows / name).read_text())["jobs"]
+        limits = {job: spec.get("timeout-minutes") for job, spec in parsed.items() if "uses" not in spec}
+        assert limits == dict.fromkeys(jobs, LIMIT), name
+    for name, limits in FIXED.items():
+        text = (workflows / name).read_text()
+        parsed = yaml.safe_load(text)["jobs"]
+        assert {job: spec.get("timeout-minutes") for job, spec in parsed.items()} == limits, name
+        for minutes in limits.values():
+            assert re.search(rf"\n    # [^\n]+\n(    #[^\n]*\n)*    timeout-minutes: {minutes}\n", text), name
+    reads = [line.strip() for p in workflows.glob("*.yml") for line in p.read_text().splitlines()
+             if "vars.CI_TIMEOUT_MINUTES" in line]  # fmt: skip
+    # Eight job limits, and the timing step's input: nothing else reads the variable.
+    assert sorted(reads) == sorted([f"timeout-minutes: {LIMIT}"] * 8 + ["CI_TIMEOUT_MINUTES: ${{ vars.CI_TIMEOUT_MINUTES || '15' }}"])
+    header = (workflows / "base-ci.yml").read_text().split("\nname:")[0]
+    assert "CI_TIMEOUT_MINUTES" in header and "15 when unset" in header
+
+
+def ci_steps(project: Path) -> tuple[dict, list[dict]]:
+    ci = yaml.safe_load((project / ".github/workflows/base-ci.yml").read_text())["jobs"]["ci"]
+    return ci, ci["steps"]
+
+
+def test_ci_reports_timings_without_deciding(project: Path) -> None:
+    """Decision 0009, section 5: a sparse checkout of the script and the timing step, both allowed to fail
+    with 2-minute limits, before the step that alone decides `ci`; job-level actions: read."""
+    ci, steps = ci_steps(project)
+    assert ci["permissions"] == {"contents": "read", "actions": "read"}
+    fetch, timing, decide = steps
+    assert decide["name"] == "Every job passed" and "continue-on-error" not in decide
+    for step in (fetch, timing):
+        assert step["continue-on-error"] is True and step["timeout-minutes"] == 2, step
+    assert fetch["uses"].startswith("actions/checkout@")
+    assert fetch["with"] == {"sparse-checkout": "scripts/ci-timing.py", "sparse-checkout-cone-mode": False,
+                             "persist-credentials": False}  # fmt: skip
+    assert timing["env"] == {"GH_TOKEN": "${{ github.token }}",
+                             "CI_TIMEOUT_MINUTES": "${{ vars.CI_TIMEOUT_MINUTES || '15' }}"}  # fmt: skip
+    assert (project / "scripts/ci-timing.py").is_file()
+
+
+@pytest.mark.parametrize("missing", ["script", "python3"])
+def test_ci_timing_step_without_its_script_or_python(project: Path, tmp_path: Path, missing: str) -> None:
+    """No script (a failed checkout) or no python3 on PATH: one notice, exit 0."""
+    _, steps = ci_steps(project)
+    work = tmp_path / "w"
+    (work / "scripts").mkdir(parents=True)
+    if missing == "python3":
+        shutil.copy(project / "scripts/ci-timing.py", work / "scripts")
+    bare = tmp_path / "bin"
+    bare.mkdir()
+    for tool in ("sh", "echo", "["):
+        if found := shutil.which(tool):
+            (bare / tool).symlink_to(found)
+    path = str(bare) if missing == "python3" else f"{bare}:/usr/bin:/bin"
+    result = subprocess.run([shutil.which("sh") or "/bin/sh", "-c", steps[1]["run"]], cwd=work, capture_output=True,
+                            text=True, env={"PATH": path})  # fmt: skip
+    assert result.returncode == 0 and result.stdout.count("::notice::") == 1, result.stdout + result.stderr
+
+
 def test_guarded_jobs_install_only_under_runner_temp(base_src: Path, tmp_path: Path) -> None:
     """Decision 0009, resolved question 3: a job on CI_RUNNER installs nothing outside $RUNNER_TEMP, the
     workspace and the runner's tool cache. setup-uv's self-hosted defaults are under $HOME, so its cache

@@ -55,15 +55,22 @@ UNGUARDED = "${{ vars.CI_RUNNER || 'ubuntu-latest' }}"
 BASE_MARK = "# Template-owned: template-base.\n"  # base-x.yml: no stack name, which overlays retarget
 
 
+LIMIT = "${{ fromJSON(vars.CI_TIMEOUT_MINUTES || '15') }}"
+
+
 def workflow(name: str, runs_on: str, marker: str = "", jobs: str = "") -> Callable[[Path], None]:
-    """A workflow with one job on `runs_on`, or with `jobs` as written."""
-    body = jobs or f"jobs:\n  build:\n    runs-on: {runs_on}\n    steps:\n      - run: echo hi\n"
+    """A workflow with one job on `runs_on`, with a time limit, or with `jobs` as written."""
+    body = jobs or (f"jobs:\n  build:\n    runs-on: {runs_on}\n    timeout-minutes: {LIMIT}\n"
+                    "    steps:\n      - run: echo hi\n")  # fmt: skip
     return write(f".github/workflows/{name}", f"{marker}name: x\non: push\n{body}")
 
 
 CALLING = "jobs:\n  call:\n    uses: ./.github/workflows/stack-ci.yml\n    runs-on: ${{ vars.CI_RUNNER }}\n"
 FLOW = "jobs: {build: {runs-on: ubuntu-latest, steps: [{run: echo}]}}\n"
 TABS = "jobs:\n\tbuild:\n\t\truns-on: ubuntu-latest\n"
+NO_LIMIT = "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n"
+STEP_LIMIT = "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n        timeout-minutes: 2\n"
+FIXED_LIMIT = "jobs:\n  build:\n    runs-on: ubuntu-latest\n    timeout-minutes: 30  # scheduled\n    steps:\n      - run: echo\n"
 
 
 def not_utf8(p: Path) -> None:
@@ -125,6 +132,9 @@ BREAKS = {
     "a guard in a list": (workflow("base-x.yml", f"[{GUARD}]", BASE_MARK), "job build reads CI_RUNNER without the guard"),
     "unreadable template jobs": (workflow("base-x.yml", "", BASE_MARK, FLOW), "error: .github/workflows/base-x.yml: can't read its jobs"),
     "tab-indented template jobs": (workflow("base-x.yml", "", BASE_MARK, TABS), "error: .github/workflows/base-x.yml: can't read its jobs"),
+    # Decision 0009, rollout step 4: the limit rule only warns, so the guard rule's error is what fails here.
+    "unreadable template jobs, limits": (workflow("base-x.yml", "", BASE_MARK, FLOW),
+                                         "warning: .github/workflows/base-x.yml: can't read its jobs to check their time limits"),
 }  # fmt: skip
 
 
@@ -147,6 +157,8 @@ ALLOWED = {
     "a guarded project job": workflow("mine.yml", GUARD),
     "a guarded template job": workflow("base-x.yml", f'"{GUARD}"  # quoted, with a comment', BASE_MARK),
     "a calling job": workflow("base-x.yml", "", BASE_MARK, CALLING),
+    "a fixed limit": workflow("base-x.yml", "", BASE_MARK, FIXED_LIMIT),
+    "a project job with no runner": workflow("mine.yml", "", jobs="jobs:\n  later:\n    if: false\n    steps: []\n"),
     "a project gitleaks entry": edit(".gitleaks.toml", "\n# [[allowlists]]", '\n[[allowlists]]\nstopwords = ["x"]\n#'),
     "a feature overlay": lambda p: (
         write(".copier-answers.docker.yml", "_src_path: gh:andronics/template-docker\n")(p),
@@ -176,6 +188,17 @@ WARNS = {
                                    "pr-title.yml: job conventional-commit names self-hosted"),
     "unreadable project jobs": (workflow("mine.yml", "", jobs=FLOW), "warning: .github/workflows/mine.yml: can't read its jobs"),
     "a project workflow that isn't UTF-8": (not_utf8, "warning: .github/workflows/mine.yml: can't read it"),
+    # Decision 0009, rollout step 4: a missing time limit warns, whoever owns the file.
+    "a project job with no limit": (workflow("mine.yml", "", jobs=NO_LIMIT), "warning: .github/workflows/mine.yml: job build has no timeout-minutes"),
+    "a template job with no limit": (workflow("base-x.yml", "", BASE_MARK, NO_LIMIT),
+                                     "warning: .github/workflows/base-x.yml: job build has no timeout-minutes"),
+    "a base job's limit removed": (edit(".github/workflows/base-ci.yml", f"    runs-on: {GUARD}\n    timeout-minutes: {LIMIT}\n",
+                                        f"    runs-on: {GUARD}\n"),
+                                   "warning: .github/workflows/base-ci.yml: job secrets has no timeout-minutes"),
+    "a limit only on a step": (workflow("mine.yml", "", jobs=STEP_LIMIT), "mine.yml: job build has no timeout-minutes"),
+    "unreadable project jobs, limits": (workflow("mine.yml", "", jobs=FLOW),
+                                        "warning: .github/workflows/mine.yml: can't read its jobs to check their time limits"),
+    "a project workflow that isn't UTF-8, limits": (not_utf8, "mine.yml: can't read it to check its runners and limits"),
 }  # fmt: skip
 
 
