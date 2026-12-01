@@ -2,7 +2,7 @@
 
 <!-- Add a line for this record to the index in docs/decisions/README.md (CI checks). -->
 
-Status: Approved (2026-12-01); amendment in section 10 Proposed (2026-12-01), awaiting approval
+Status: Approved (2026-12-01)
 Date: 2026-12-01
 Authors: Stephen Cox
 
@@ -168,7 +168,7 @@ template-python's guard PR ends that on a self-hosted runner (resolved question 
 - **A runner without `apt-get`:** `dpkg -s` is never treated as evidence there (such a runner can have
   `/usr/bin/dpkg` and report Debian packages missing whatever is installed). With any package listed for
   that job, the step fails, names the listed packages and says why. The project leaves `CI_RUNNER` unset or
-  its keeper holds the update. *Amendment proposed (section 10, not yet approved):* where such a runner has
+  its keeper holds the update. *Amended (section 10, approved 2026-12-01):* where such a runner has
   `pacman`, a project may list pacman names under their own keys, checked with `pacman -T`.
 - **A GitHub-hosted runner** behaves as today.
 
@@ -303,9 +303,9 @@ Go, Python and TypeScript each test two versions (fewer when the project's minim
 | Printing the slowest tests | **Left out:** each stack overlay's own change |
 | A database feature overlay | **Left out:** none until a second project needs one |
 
-### 10. Amendment (proposed, awaiting approval): a pacman package check
+### 10. Amendment (approved 2026-12-01): a pacman package check
 
-**Status: Proposed (2026-12-01).** Sections 1 to 9 stay approved as written; this section takes effect only
+**Status: Approved (2026-12-01).** Sections 1 to 9 stay approved as written; this section takes effect only
 once approved, and nothing in it is built before then.
 
 **Why.** On a self-hosted runner without `apt-get`, section 3 fails a Test or Integration job with any listed
@@ -508,7 +508,7 @@ counts against the AI-facing budget.
 - **No change, or a runner with `apt-get` for these projects:** the two other options the arbiter weighed;
   each leaves the projects held until a different runner exists. *Rejected* by the arbiter's decision.
 
-Once approved, these go into TODO.md's "Decided against" list.
+These rejected options are in TODO.md's "Decided against" list.
 
 ## Alternatives considered
 
@@ -627,7 +627,7 @@ question 1 as changed here:
    package listed for that job, the step fails, names the listed packages and says why, and the project
    leaves `CI_RUNNER` unset or its keeper holds the update. A hosted runner behaves as today. Why: a loud
    failure in the update PR is what the "tools in place, or hold the update" condition needs.
-   *Amendment proposed (section 10, not yet approved):* a pacman package check for a runner without
+   *Amended (section 10, approved 2026-12-01):* a pacman package check for a runner without
    `apt-get` that has `pacman`.
 2. **Integration tests that need Docker or a device can't run on a runner with no Docker socket. Should the
    template change?** No: the template can't know which tests do. The job list in section 3 says so, and the
@@ -650,9 +650,9 @@ question 1 as changed here:
    PR it opens is held (the release hold above), rather than retitled as a hidden type. Why: the record is
    documentation, and the hold already covers every releasable commit.
 
-## Open questions (section 10, proposed)
+## Resolved questions (section 10)
 
-For the reviewer of the amendment, each with the author's recommendation:
+Approved by the arbiter for the maintainer, 2026-12-01, with each open question answered as recommended:
 
 1. **Key names: `pacman-build:` and `pacman-runtime:`?** Yes. Why: they name the apt list each stands for,
    no reader matches them, and a future list (a `test:` list is in template-python's TODO) gets
