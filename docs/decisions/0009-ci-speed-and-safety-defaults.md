@@ -103,8 +103,13 @@ hand edit, or a project's choice the guard can't protect.
 from the PR, so a fork can write `runs-on: [self-hosted]` itself. The controls are that no public repository
 has a runner, and approval of outside contributors' runs:
 
-- **The sweep check.** The platform's regular sweep lists, for each owner it covers, every non-archived
-  repository's visibility and its registered runners (`GET /repos/{owner}/{repo}/actions/runners`); for an
+- **The sweep check.** The platform's regular sweep covers every owner (user or organisation) that holds a
+  project made from these templates (a repository with `.copier-answers.base.yml` at its root), and the
+  owner of the template repositories. The owners are a list in the sweep's own configuration, kept outside
+  this repository; an owner is added when its first project is made, and a listed owner the sweep can't read
+  is reported as unknown. Within each owner it checks every non-archived repository, not only the projects,
+  since a runner on any public repository is the exposure. It lists each one's visibility and its registered
+  runners (`GET /repos/{owner}/{repo}/actions/runners`); for an
   organisation, also its runner groups (`GET /orgs/{org}/actions/runner-groups`), where a group that allows
   public repositories and has runners counts as a runner on each public repository. A public repository with
   a runner is a failure. An endpoint it can't read is reported as unknown, never as a pass. It is read-only
@@ -156,21 +161,35 @@ when `CI=true`. The `System packages` step is the exception: without `sudo` it s
 
 ### 4. The time limit: 15 minutes, overridable
 
-Every template-owned job with `runs-on` in a CI workflow (`base-ci.yml`, `stack-ci.yml`, `pr-title.yml`,
-Dependabot auto-merge, each stack's wiki workflow) writes:
+**Every template-owned job with `runs-on` carries a `timeout-minutes`**, in every template-owned workflow.
+The one exception is a calling job (`base-ci.yml`'s `stack`, the only one today), which can't carry one; the
+jobs inside `stack-ci.yml` carry theirs. The limit takes one of two forms:
 
-```yaml
-timeout-minutes: ${{ fromJSON(vars.CI_TIMEOUT_MINUTES || '15') }}
-```
+- **The variable form**, in every job that runs on a pull request (the checks):
 
-Unset, it is 15. A project raises it with the repository variable `CI_TIMEOUT_MINUTES`, with no change to a
-template-owned file. A value that isn't a number fails the run before it starts: visible, never silent.
-`fromJSON` is used because GitHub documents it, not a numeric string, as the way to make a number.
+  ```yaml
+  timeout-minutes: ${{ fromJSON(vars.CI_TIMEOUT_MINUTES || '15') }}
+  ```
 
-- **Calling jobs** (`base-ci.yml`'s `stack`) can't carry one; the jobs inside `stack-ci.yml` carry it.
-- **Jobs that aren't checks** (the scheduled update, release, publish and pull jobs) may set a literal
-  limit fitted to the job (template-obsidian's 30 and 10 stay), with a comment.
-- **A timed-out job** makes `ci` fail, as any job ending other than `success` or `skipped` does.
+  Unset, it is 15. A project raises it with the repository variable `CI_TIMEOUT_MINUTES`, with no change to
+  a template-owned file. A value that isn't a number fails the run before it starts: visible, never silent.
+  `fromJSON` is used because GitHub documents it, not a numeric string, as the way to make a number.
+- **A literal limit fitted to the job**, with a comment, or the variable form, in a job that never runs on a
+  pull request (scheduled, release, publish and pull jobs). template-obsidian's 30 and 10 stay.
+
+The workflows this covers today, by template (rendered names):
+
+| Template | Variable form (runs on pull requests) | Literal or variable form |
+|---|---|---|
+| base | `base-ci.yml` (`secrets`, `personal-data`, `checks`, `workflows`, `ci`; also `metadata`, which shares the file), `pr-title.yml`, `base-dependabot-automerge.yml` | `template-update.yml` (`plan`, `update`) |
+| python | `stack-ci.yml` (all its jobs), `python-wiki.yml`'s `docs-touched` | `python-wiki.yml`'s `labels` and `publish`, `python-release.yml` (`release-please`, `lock`), `python-tag-check.yml` |
+| typescript | `stack-ci.yml` (all its jobs), `typescript-wiki.yml`'s `docs-touched` | `typescript-wiki.yml`'s `labels` and `publish`, `typescript-release.yml` |
+| go | `stack-ci.yml` (all its jobs), `go-wiki.yml`'s `docs-touched` | `go-wiki.yml`'s `labels` and `publish`, `go-release.yml` (`release-please`, `binaries`) |
+| obsidian | `stack-ci.yml` | `obsidian-brain-pull.yml` (already 30 and 10) |
+| container | `container-build.yml` (`resolve`, `build`) | `container-cleanup.yml` |
+| actors | `actors-automerge.yml` (runs on pull requests) | `actors-labels.yml` |
+
+A timed-out job makes `ci` fail, as any job ending other than `success` or `skipped` does.
 
 **The contract check** (`base-contract.py`, stdlib only) looks at every file in `.github/workflows/` ending
 `.yml` or `.yaml`. It tells template-owned from the project's own as it does today: a `Template-owned:
@@ -183,26 +202,44 @@ four):
   in a project's own, so an update never turns a project red on a file the template doesn't own;
 - a file whose jobs it can't read that way (flow style, tabs, no `jobs:`) is an error if template-owned and
   a warning if the project's;
-- warnings print as `warning:` lines (and as `::warning::` annotations under GitHub Actions) and never change
-  the exit code.
+- warnings print as `warning:` lines on **standard error** (and as `::warning::` annotations under GitHub
+  Actions) and never change the exit code. Standard error, because the overlays' tests and base's stub
+  test hold `scripts/checks.sh`'s standard output to an exact `00-base OK` first line; a warning there
+  would turn their Template CI red.
 
 It can't check the variable's value, and doesn't check which form a limit takes; base's tests assert the
 variable form in base's CI jobs, and each overlay's tests in its own.
 
-**Before the release that turns limits on,** the platform checks recent job durations in the projects that
-will take it: for each project, each CI job's longest run time over its successful runs of the last 30 days,
-on the runner it will use after the update. It names every job at or above 70% of the limit (10.5 minutes)
-so that project's `CI_TIMEOUT_MINUTES` is set first. It is a read-only verb in `meta/platform` (the jobs API
-below), and its results are kept outside this public repository.
+**The duration check, before every release that turns limits on:** base's (rollout step 4) and each
+overlay's (step 5); the stack jobs are the slow ones. The platform checks recent job durations in the
+projects that will take that release, for the jobs that release limits. It is a read-only verb in
+`meta/platform` (the jobs API, as in section 5), and its results are kept outside this public repository.
+
+- **What it measures:** for each project and job, the longest run time over the job's runs of the last 30
+  days that ended `success` or `failure`, on the runner the job will use after the update (the jobs API
+  reports each run's runner name and labels).
+- **What it names:** every job at or above 70% of the limit it will get (10.5 minutes at 15), so that
+  project's `CI_TIMEOUT_MINUTES` is set first.
+- **A job it can't measure on its new runner** (it hasn't run there yet, or has no such run in the last 30
+  days, for example because its hosted jobs are blocked) is named as **unmeasured on its new runner**,
+  never passed. The report gives the longest run time it does have, from that job's latest runs whatever
+  their date, with the runner each ran on and its date; or says there is none.
+- **Runs that ended `cancelled` or `timed_out`:** a run stopped at a limit hid its real length. One that
+  ended `timed_out`, or `cancelled` after running at least 90% of the limit then in force (360 minutes
+  before this record), is named as **hit a limit**, with "at least" its run time, and is never passed.
+  Other cancelled runs (superseded by a newer push) are left out.
 
 ### 5. The timing summary
 
 A new template-owned `scripts/ci-timing.py` (base, stdlib only) writes the run's timings to the run summary
 and warns when a job nears its limit. It never decides pass or fail.
 
-- **Where it runs:** a step in `base-ci.yml`'s `ci` job, before the step that checks results, with
-  `continue-on-error: true` and `timeout-minutes: 2`. The job gets a sparse checkout of the script and
-  job-level `permissions: {contents: read, actions: read}`.
+- **Where it runs:** two steps in `base-ci.yml`'s `ci` job, before the step that checks results. The job
+  gets job-level `permissions: {contents: read, actions: read}`.
+  - A sparse checkout of the script, with `continue-on-error: true` and `timeout-minutes: 2`.
+  - The timing step, with `continue-on-error: true` and `timeout-minutes: 2`. Its command runs the script
+    only if the file is there and `python3` is on `PATH`, and otherwise prints one `::notice::` and exits 0.
+  - So a failed or slow checkout, a missing script or a missing `python3` costs the summary, never `ci`.
 - **Inputs** (environment): `GH_TOKEN` (`github.token`), `GITHUB_API_URL`, `GITHUB_REPOSITORY`,
   `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT`, `GITHUB_STEP_SUMMARY`, and `CI_TIMEOUT_MINUTES` set to
   `${{ vars.CI_TIMEOUT_MINUTES || '15' }}`. It reads
@@ -282,19 +319,42 @@ On approval, the rejected options go into TODO.md's "Decided against" list.
 
 ## Consequences
 
-**Rollout order, base before overlays.** Each step is its own PR, reviewed with green CI:
+**How a contract rule reaches the overlays' CI.** Each overlay's Template CI checks out template-base at
+its default branch, renders it with that overlay and runs the project's `scripts/checks.sh`, which runs
+`base-contract.py`. So a contract rule merged here applies to every overlay's CI at once, before any
+release. In the other direction, this repository's Template CI renders the PR's base with template-obsidian,
+-python, -typescript and -container at their default branches (not -go or -actors), so a base PR fails
+here if one of those four breaks the new rule.
+
+- **The guard rule (step 2).** Only template-python's `main` reads `CI_RUNNER`, and without the guard. If
+  base's guard merged first, base's own PR would fail (it renders template-python), and once merged,
+  template-python's CI would stay red until its guard merged. So template-python's guard merges to its
+  `main` first: its CI renders base's `main`, which has no guard rule yet, and stays green. Then base's guard
+  PR is green too. The releases keep base's order: base first, then template-python. The other five
+  overlays don't read `CI_RUNNER` and aren't affected.
+- **The limit rule as a warning (step 4).** Warnings go to standard error (section 4), so no overlay's tests
+  see them. Base's stub overlay in `tests/fixtures/` gets its limits in the same PR.
+- **The limit rule as an error (step 6).** Merged while any overlay's `main` still has a job with no limit,
+  it turns that overlay's CI red. This repository's CI catches that for four overlays, but not for
+  template-go or template-actors. So step 6 merges only after every overlay's step 5 has merged.
+
+**Rollout order, base before overlays,** except where a rule here would turn an overlay's CI red first. Each
+step is its own PR, reviewed with green CI:
 
 1. The hidden-type title check (section 6) in each template repository's own workflow, here and in
    template-python first. `ci:`, so it releases nothing.
-2. Here: the guard (section 2) as `fix:`. Once the tool condition in section 3 holds, the release PR merges
-   and base releases the switch with its guard.
-3. template-python: its guard as `fix:`, and its release, after base's.
+2. template-python's guard as `fix:`, merged to its `main` but not released. Then base's guard (section 2)
+   as `fix:` here. Once the tool condition in section 3 holds, base's release PR merges and base releases
+   the switch with its guard.
+3. template-python's release, after base's, once the same tool condition holds for its jobs.
 4. Here: the time limit on base's jobs, `ci-timing.py`, and the contract's limit rule reporting a missing
    limit as a **warning** for every owner. The duration check (section 4) runs before this release.
-5. Each overlay: the limit on each of its jobs, released.
-6. Here: the contract's limit rule fails template-owned jobs (section 4), once every overlay has released
-   step 5. Until then, a base update would fail a project on an overlay's jobs before that overlay's update
-   could arrive.
+5. Each overlay: the limit on every one of its jobs (the table in section 4), released. The duration check
+   runs again before each overlay's release, for that overlay's jobs.
+6. Here: the contract's limit rule fails template-owned jobs (section 4), merged only after every overlay's
+   step 5 has merged, and released no sooner than one weekly update after the last overlay's release.
+   Until a project has taken an overlay's limits, a base update that fails jobs without them would turn
+   that project's base update PR red. A project still behind takes that overlay's update first.
 
 **How it reaches projects.** Through each project's weekly update PR, one per template, base first. Every
 step changes `.github/workflows/`, so a project whose update App lacks `workflows` gets the existing issue
@@ -352,9 +412,9 @@ untouched.
    the workspace (the runner's tool cache, which `setup-uv` uses, excepted). Why: one job's download
    shouldn't become another job's tool.
 4. **The contract's limit rule starts as a warning and becomes an error only after every overlay carries
-   limits (rollout steps 4 and 6).** Recommendation: yes. Why: a base update otherwise turns projects red on
-   an overlay's jobs, which the decision to fail only template-owned jobs set out to avoid. The cost is one
-   more base release.
+   limits (rollout steps 4 and 6).** Recommendation: yes. Why: otherwise a base update turns projects red on
+   an overlay's jobs, and so does every overlay's Template CI, which renders base's `main`. The decision to
+   fail only template-owned jobs set out to avoid exactly that. The cost is one more base release.
 5. **An unknown visibility goes hosted.** A private repository whose event lacked the field would run
    hosted, and fail if its hosted jobs are blocked. Recommendation: keep it: visibly failing beats silently
    running on a runner. No current guarded job runs on `schedule` or `workflow_run`, the two events where the
