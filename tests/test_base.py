@@ -31,9 +31,11 @@ def test_base_names_no_overlay() -> None:
     This replaces project-template's tests/test_layers.py."""
     names = re.compile(r"\b(obsidian|typescript|python|vault|brain|layers?)\b|language ==|kind ==|\blanguage\b")
     files = [ROOT / "copier.yml", *(p for p in (ROOT / "template").rglob("*") if p.is_file())]
+    # setup-uv's own folder name for its Pythons on a hosted runner, which base pins on CI_RUNNER (0009).
+    tool_path = "${{ runner.temp }}/uv-python-dir"
     hits = [f"{p.relative_to(ROOT)}:{n}: {line.strip()}" for p in files
             for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
-            if names.search(line) and "specific language governing" not in line]  # fmt: skip
+            if names.search(line.replace(tool_path, "")) and "specific language governing" not in line]  # fmt: skip
     assert hits == []
 
 
@@ -149,6 +151,47 @@ def test_public_repositories_stay_hosted(base_src: Path, tmp_path: Path) -> None
     assert len(reads) == 8 and all(line.strip() == f"runs-on: {GUARD}" for line in reads), reads
     header = (workflows / "base-ci.yml").read_text().split("\nname:")[0]
     assert "CI_RUNNER" in header and "public repository always runs hosted" in header
+
+
+def test_guarded_jobs_install_only_under_runner_temp(base_src: Path, tmp_path: Path) -> None:
+    """Decision 0009, resolved question 3: a job on CI_RUNNER installs nothing outside $RUNNER_TEMP, the
+    workspace and the runner's tool cache. setup-uv's self-hosted defaults are under $HOME, so its cache
+    and Python installs are pinned under the runner's temp folder (its GitHub-hosted defaults)."""
+    copy(base_src, tmp_path, {**BASE, "personal_data_guard": True, "dependabot_automerge": "patch"})
+    uv = 0
+    for name, jobs in GUARDED.items():
+        spec = yaml.safe_load((tmp_path / ".github/workflows" / name).read_text())["jobs"]
+        for job in jobs:
+            for step in spec[job]["steps"]:
+                assert not re.search(r"\$HOME|~/|\.local/|\.cache/", json.dumps(step)), (name, job, step)
+                if step.get("uses", "").startswith("astral-sh/setup-uv@"):
+                    assert step["with"]["cache-local-path"] == "${{ runner.temp }}/setup-uv-cache", job
+                    assert step["env"]["UV_PYTHON_INSTALL_DIR"] == "${{ runner.temp }}/uv-python-dir", job
+                    uv += 1
+    assert uv == 1
+
+
+def test_guarded_scripts_write_nothing_outside_the_workspace(base_src: Path, tmp_path: Path) -> None:
+    """What the guarded jobs run (checks.sh with 00-base.sh, the secret scan, the workflow lint, the
+    personal-data guard) leaves $HOME and the temp folder as they were: on CI_RUNNER both outlive the job."""
+    dst = tmp_path / "demo"
+    copy(base_src, dst, {**BASE, "personal_data_guard": True})
+    copy(STUB, dst, {})
+    commit(dst)
+    home, temp, tools = tmp_path / "home", tmp_path / "temp", tmp_path / "tools"
+    for d in (home, temp, tools):
+        d.mkdir()
+    for tool, flag, version in (("gitleaks", "version", "8.30.1"), ("actionlint", "-version", "1.7.12")):
+        fake = tools / tool
+        fake.write_text(f'#!/bin/sh\nif [ "$1" = "{flag}" ]; then echo "{version}"; fi\nexit 0\n')
+        fake.chmod(0o755)
+    env = {k: v for k, v in project_env().items() if not k.startswith("XDG_")}
+    env |= {"CI": "true", "HOME": str(home), "TMPDIR": str(temp), "CI_TOOLS_BIN": str(tools)}
+    for cmd in (["sh", "scripts/checks.sh"], ["scripts/check-docs-secrets.sh"], ["scripts/check-workflows.sh"],
+                ["python3", "scripts/check-personal-data.py"]):  # fmt: skip
+        result = subprocess.run(cmd, cwd=dst, capture_output=True, text=True, env=env, check=False)
+        assert result.returncode == 0, f"{cmd}:\n{result.stdout}\n{result.stderr}"
+    assert [*home.rglob("*"), *temp.rglob("*")] == []
 
 
 @pytest.mark.parametrize(("owner", "is_org", "owners"), [("metalayerlab", True, "@metalayerlab/maintainers"),
