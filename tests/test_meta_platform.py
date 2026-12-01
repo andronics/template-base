@@ -11,6 +11,7 @@ import os
 import stat
 import subprocess
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -30,6 +31,15 @@ with open(os.environ["FAKE_GH_LOG"], "a") as log:
 if os.environ.get("FAKE_GH_FAIL"):
     print("error connecting to api.github.com (auth " + os.environ["FAKE_GH_TOKEN"] + ")", file=sys.stderr)
     sys.exit(1)
+if sys.argv[2] != "graphql":  # REST: answer the path (the last argument) from the REST fixture
+    with open(os.environ["FAKE_GH_REST"]) as fixture:
+        answer = json.load(fixture).get(sys.argv[-1], {"status": 404})
+    if answer["status"] != 200:
+        print(f"gh: Refused (HTTP {answer['status']})", file=sys.stderr)
+        sys.exit(1)
+    body = [answer["body"]] if "--slurp" in sys.argv else answer["body"]
+    sys.stdout.write(json.dumps(body))
+    sys.exit(0)
 with open(os.environ["FAKE_GH_FIXTURE"]) as body:
     sys.stdout.write(body.read().replace("@@TOKEN@@", os.environ["FAKE_GH_TOKEN"]))
 """
@@ -111,11 +121,12 @@ def test_manifest_follows_record_0019() -> None:
     assert isinstance(m["summary"], str) and m["summary"]
     assert isinstance(m["results"], list) and all(isinstance(r, int) for r in m["results"])
     assert m["results"] == [1, 5]
-    assert set(m["verbs"]) == {"status", "list", "show", "releases"}
+    assert set(m["verbs"]) == {"status", "list", "show", "releases", "runners", "durations"}
     for name, verb in m["verbs"].items():
         assert isinstance(verb["summary"], str) and verb["summary"], name
         assert isinstance(verb["cache"], int) and not isinstance(verb["cache"], bool), name
         assert 60 <= verb["cache"] <= 900, name
+        assert 1 <= verb.get("timeout", 20) <= 60, name
         assert verb.get("writes", False) is False, name
         assert not verb.get("interactive", False), name
         complete = verb.get("complete")
@@ -195,7 +206,7 @@ def test_help(gh: dict[str, str]) -> None:
     for argv in (["--help"], ["status", "--help"]):
         run = subprocess.run([str(MODULE), *argv], check=False, capture_output=True, text=True)
         assert run.returncode == 0
-        assert all(verb in run.stdout for verb in ("status", "list", "show", "releases"))
+        assert all(verb in run.stdout for verb in ("status", "list", "show", "releases", "runners", "durations"))
 
 
 def test_reads_only_through_one_graphql_query(gh: dict[str, str]) -> None:
@@ -292,3 +303,382 @@ def test_token_never_reaches_output(gh: dict[str, str]) -> None:
     assert TOKEN not in seen
     assert TOKEN[:12] not in seen
     assert "[redacted]" in seen  # the planted token was there to find
+
+
+# ---------------------------------------------------------------- record 0009: runners and durations
+#
+# A REST fixture built here, with invented owners and repositories: each path gh is asked for maps to
+# {"status", "body"}; a path it holds no answer for is a 404, as gh reports one. Each test copies it and
+# plants the defect it checks.
+
+USER, ORG = "andronics", "example-org"
+CONFIG = {
+    "owners": [USER, ORG],
+    "releases": {
+        "base": {
+            "workflows": {
+                "base-ci.yml": ["Checks", "Secret scan", "Workflow lint", "ci"],
+                "pr-title.yml": ["conventional-commit"],
+            }
+        }
+    },
+}
+HOSTED = {"labels": ["ubuntu-latest"], "runner_name": "GitHub Actions 7", "runner_group_name": "GitHub Actions"}
+SELF = {"labels": ["example-runner"], "runner_name": "example-runner-1", "runner_group_name": "Default"}
+
+
+def ok(body: object) -> dict:
+    return {"status": 200, "body": body}
+
+
+def repo(full: str, visibility: str, archived: bool = False) -> dict:
+    return {"full_name": full, "visibility": visibility, "private": visibility != "public", "archived": archived}
+
+
+def job(name: str, conclusion: str, start: str, mins: float, on: dict) -> dict:
+    begin = datetime.fromisoformat(start)
+    end = begin + timedelta(minutes=mins)
+    return {"name": name, "conclusion": conclusion, "started_at": start, "completed_at": end.isoformat(), **on}
+
+
+def runs_path(full: str, workflow: str) -> str:
+    return f"repos/{full}/actions/workflows/{workflow}/runs?status=completed&per_page=100&page=1"
+
+
+def jobs_path(full: str, run_id: int) -> str:
+    return f"repos/{full}/actions/runs/{run_id}/jobs?filter=all&per_page=100"
+
+
+def rest_fixture() -> dict:
+    project, tool, site, app = f"{USER}/example-project", f"{USER}/example-tool", f"{ORG}/org-site", f"{ORG}/org-app"
+    fx = {
+        "user": ok({"login": USER}),
+        f"users/{USER}": ok({"type": "User"}),
+        f"users/{ORG}": ok({"type": "Organization"}),
+        "user/repos?affiliation=owner&per_page=100": ok(
+            [repo(project, "private"), repo(tool, "public"), repo(f"{USER}/example-old", "public", archived=True)]
+        ),
+        f"orgs/{ORG}/repos?type=all&per_page=100": ok([repo(site, "public"), repo(app, "private")]),
+        f"orgs/{ORG}/actions/runner-groups?per_page=100": ok(
+            {
+                "total_count": 2,
+                "runner_groups": [
+                    {"id": 1, "name": "Default", "allows_public_repositories": False},
+                    {"id": 2, "name": "Open", "allows_public_repositories": True},
+                ],
+            }
+        ),
+        f"orgs/{ORG}/actions/runner-groups/2/runners?per_page=1": ok({"total_count": 0, "runners": []}),
+        # The archived repository has a runner, and no answer here: reading it would make it unknown.
+        **{
+            f"repos/{full}/actions/runners?per_page=100": ok({"total_count": n, "runners": []})
+            for full, n in ((project, 1), (tool, 0), (site, 0), (app, 0))
+        },
+        # durations: three projects (org-app has no answers file)
+        **{f"repos/{full}/contents/.copier-answers.base.yml": ok({}) for full in (project, tool, site)},
+        f"repos/{project}/actions/variables?per_page=30": ok(
+            {"variables": [{"name": "CI_RUNNER", "value": "example-runner"}]}
+        ),
+        f"repos/{tool}/actions/variables?per_page=30": ok(
+            {"variables": [{"name": "CI_TIMEOUT_MINUTES", "value": "30"}]}
+        ),
+        f"repos/{site}/actions/variables?per_page=30": ok({"variables": []}),
+        f"orgs/{ORG}/actions/variables?per_page=30": ok({"variables": []}),
+        # example-project: private, moving to its self-hosted runner, limit 15
+        runs_path(project, "base-ci.yml"): ok(
+            {
+                "workflow_runs": [
+                    {"id": 101, "created_at": "2026-11-01T10:00:00Z"},
+                    {"id": 102, "created_at": "2026-10-20T10:00:00Z"},
+                    {"id": 103, "created_at": "2026-09-01T10:00:00Z"},
+                ]
+            }
+        ),
+        jobs_path(project, 101): ok(
+            {
+                "jobs": [
+                    job("Checks", "success", "2026-11-01T10:01:00+00:00", 12, SELF),
+                    job("Secret scan", "success", "2026-11-01T10:01:00+00:00", 1, SELF),
+                    job("Workflow lint", "success", "2026-11-01T10:01:00+00:00", 2, HOSTED),
+                    job("ci", "success", "2026-11-01T10:20:00+00:00", 0.2, SELF),
+                ]
+            }
+        ),
+        jobs_path(project, 102): ok(
+            {
+                "jobs": [
+                    job("Checks", "cancelled", "2026-10-20T10:01:00+00:00", 3, SELF),
+                    job("ci", "cancelled", "2026-10-20T10:01:00+00:00", 340, SELF),
+                ]
+            }
+        ),
+        jobs_path(project, 103): ok({"jobs": [job("Workflow lint", "success", "2026-09-01T10:01:00+00:00", 4, SELF)]}),
+        runs_path(project, "pr-title.yml"): {"status": 403},
+        # example-tool: public, so hosted; CI_TIMEOUT_MINUTES raises its limit to 30
+        runs_path(tool, "base-ci.yml"): ok({"workflow_runs": [{"id": 201, "created_at": "2026-11-02T10:00:00Z"}]}),
+        jobs_path(tool, 201): ok(
+            {
+                "jobs": [
+                    job(name, "failure" if name == "ci" else "success", "2026-11-02T10:01:00+00:00", mins, HOSTED)
+                    for name, mins in (("Checks", 12), ("Secret scan", 1), ("Workflow lint", 1), ("ci", 0.1))
+                ]
+            }
+        ),
+        runs_path(tool, "pr-title.yml"): ok({"workflow_runs": [{"id": 202, "created_at": "2026-11-03T10:00:00Z"}]}),
+        jobs_path(tool, 202): ok(
+            {"jobs": [job("conventional-commit", "timed_out", "2026-11-03T10:00:00+00:00", 30, HOSTED)]}
+        ),
+        # org-site: the jobs of its one recent run can't be read, and it has no PR title workflow
+        runs_path(site, "base-ci.yml"): ok({"workflow_runs": [{"id": 301, "created_at": "2026-11-03T10:00:00Z"}]}),
+        jobs_path(site, 301): {"status": 403},
+    }
+    return fx
+
+
+@pytest.fixture
+def rest(gh: dict[str, str], tmp_path: Path):
+    """The fake gh with the REST fixture and a configuration; returns a function that rewrites either."""
+    gh["FAKE_GH_REST"] = str(tmp_path / "rest.json")
+    gh["META_PLATFORM_CONFIG"] = str(tmp_path / "platform.json")
+
+    def write(fixture: dict | None = None, config: object = CONFIG) -> dict[str, str]:
+        Path(gh["FAKE_GH_REST"]).write_text(json.dumps(rest_fixture() if fixture is None else fixture))
+        if config is None:
+            Path(gh["META_PLATFORM_CONFIG"]).unlink(missing_ok=True)
+        else:
+            Path(gh["META_PLATFORM_CONFIG"]).write_text(config if isinstance(config, str) else json.dumps(config))
+        return gh
+
+    write()
+    return write
+
+
+def by_name(run: subprocess.CompletedProcess[str], key: str = "checks") -> dict[str, dict]:
+    return {row["name"]: row for row in json.loads(run.stdout)[key]}
+
+
+def gets_only(gh: dict[str, str]) -> None:
+    for argv in (json.loads(line) for line in Path(gh["FAKE_GH_LOG"]).read_text().splitlines()):
+        assert argv[:3] == ["api", "--method", "GET"], argv
+        assert not {"-f", "-F", "--field", "--raw-field", "--input"} & set(argv), argv
+
+
+def test_runners_all_well(rest) -> None:
+    gh = rest()
+    run = core("runners", [], gh, as_json=True)
+    assert run.returncode == 0, run.stderr
+    checks = by_name(run)
+    assert set(checks) == {
+        USER,
+        ORG,
+        f"{USER}/example-project",
+        f"{USER}/example-tool",
+        f"{ORG}/org-site",
+        f"{ORG}/org-app",
+    }
+    assert all(c["state"] == "ok" for c in checks.values())
+    assert checks[f"{USER}/example-project"]["runners"] == 1  # private with a runner is allowed
+    assert f"{USER}/example-old" not in checks  # archived
+    plain = core("runners", [], gh)
+    assert plain.returncode == 0
+    assert plain.stdout.startswith("ok ") and "no public repository has a runner" in plain.stdout
+    check_plain(plain)
+    gets_only(gh)
+
+
+def test_runners_owner_of_the_templates_always_swept(rest) -> None:
+    gh = rest(config={"owners": [ORG]})
+    assert USER in by_name(core("runners", [], gh, as_json=True))
+
+
+def test_runners_public_repo_with_runner_fails(rest) -> None:
+    fx = rest_fixture()
+    fx[f"repos/{USER}/example-tool/actions/runners?per_page=100"] = ok({"total_count": 2, "runners": []})
+    gh = rest(fx)
+    run = core("runners", [], gh, as_json=True)
+    assert run.returncode == 1
+    data = json.loads(run.stdout)
+    assert data["state"] == "fail"
+    assert by_name(run)[f"{USER}/example-tool"]["state"] == "fail"
+    assert core("runners", [], gh).stdout.startswith("fail ")
+
+
+def test_runners_org_group_open_to_public_repos_fails_each_public_repo(rest) -> None:
+    fx = rest_fixture()
+    fx[f"orgs/{ORG}/actions/runner-groups/2/runners?per_page=1"] = ok({"total_count": 3, "runners": []})
+    run = core("runners", [], rest(fx), as_json=True)
+    assert run.returncode == 1
+    checks = by_name(run)
+    assert checks[ORG]["state"] == "fail"
+    assert checks[f"{ORG}/org-site"]["state"] == "fail"
+    assert checks[f"{ORG}/org-app"]["state"] == "ok"  # private
+    assert checks[f"{USER}/example-tool"]["state"] == "ok"  # another owner
+
+
+@pytest.mark.parametrize(
+    ("path", "unknown"),
+    [
+        (f"repos/{USER}/example-tool/actions/runners?per_page=100", [f"{USER}/example-tool"]),
+        (f"repos/{ORG}/org-app/actions/runners?per_page=100", [f"{ORG}/org-app"]),
+        (f"orgs/{ORG}/actions/runner-groups?per_page=100", [ORG, f"{ORG}/org-site"]),
+        (f"orgs/{ORG}/actions/runner-groups/2/runners?per_page=1", [ORG, f"{ORG}/org-site"]),
+        (f"orgs/{ORG}/repos?type=all&per_page=100", [ORG]),
+        (f"users/{ORG}", [ORG]),
+    ],
+    ids=["repo runners", "private repo runners", "runner groups", "group runners", "org repos", "owner"],
+)
+def test_runners_unreadable_is_unknown_never_a_pass(path: str, unknown: list[str], rest) -> None:
+    fx = rest_fixture()
+    fx[path] = {"status": 403}
+    run = core("runners", [], rest(fx), as_json=True)
+    assert run.returncode == 1, run.stderr
+    data = json.loads(run.stdout)
+    assert data["state"] == "unknown"
+    assert sorted(n for n, c in by_name(run).items() if c["state"] != "ok") == sorted(unknown)
+
+
+@pytest.mark.parametrize(
+    "config",
+    [None, {}, {"owners": []}, "not json", {"owners": ["not a name!"]}],
+    ids=["missing", "no owners key", "empty owners", "not json", "bad owner"],
+)
+def test_runners_missing_or_empty_config_is_unknown(config: object, rest) -> None:
+    run = core("runners", [], rest(config=config), as_json=True)
+    assert run.returncode == 1
+    data = json.loads(run.stdout)
+    assert data["state"] == "unknown"
+    assert by_name(run)["configuration"]["state"] == "unknown"
+
+
+def test_durations_names_what_record_0009_names(rest) -> None:
+    gh = rest()
+    run = core("durations", ["base"], gh, as_json=True)
+    assert run.returncode == 1, run.stderr
+    data = json.loads(run.stdout)
+    assert data["state"] == "warn"
+    jobs = by_name(run, "jobs")
+    project, tool, site = f"{USER}/example-project", f"{USER}/example-tool", f"{ORG}/org-site"
+    states = {name: row["state"] for name, row in jobs.items()}
+    assert states == {
+        # private, moving to its runner: 12m of 15 is past 70%; a 340-minute cancel hit the old limit
+        f"{project} base-ci.yml Checks": "near-limit",
+        f"{project} base-ci.yml Secret scan": "ok",
+        f"{project} base-ci.yml Workflow lint": "unmeasured",
+        f"{project} base-ci.yml ci": "hit-limit",
+        f"{project} pr-title.yml conventional-commit": "unknown",
+        # public, so hosted; CI_TIMEOUT_MINUTES=30 makes 12m fine
+        f"{tool} base-ci.yml Checks": "ok",
+        f"{tool} base-ci.yml Secret scan": "ok",
+        f"{tool} base-ci.yml Workflow lint": "ok",
+        f"{tool} base-ci.yml ci": "ok",
+        f"{tool} pr-title.yml conventional-commit": "hit-limit",
+        # a recent run's jobs unreadable; no PR title workflow at all
+        f"{site} base-ci.yml Checks": "unknown",
+        f"{site} base-ci.yml Secret scan": "unknown",
+        f"{site} base-ci.yml Workflow lint": "unknown",
+        f"{site} base-ci.yml ci": "unknown",
+        f"{site} pr-title.yml conventional-commit": "absent",
+    }
+    near = jobs[f"{project} base-ci.yml Checks"]
+    assert near["limit_minutes"] == 15 and near["runner"] == "self-hosted example-runner" and near["longest_s"] == 720
+    # The hosted 2m run doesn't measure it on its new runner; the old self-hosted one is given, with its date.
+    lint = jobs[f"{project} base-ci.yml Workflow lint"]
+    assert lint["longest_s"] is None
+    assert lint["latest_longest"] == {"seconds": 240.0, "runner": "example-runner-1", "at": "2026-09-01T10:01:00+00:00"}
+    assert "at least 340m 00s (cancelled)" in jobs[f"{project} base-ci.yml ci"]["detail"]
+    assert jobs[f"{tool} base-ci.yml Checks"]["limit_minutes"] == 30
+    assert jobs[f"{tool} base-ci.yml Checks"]["runner"] == "hosted ubuntu-latest"
+    assert jobs[f"{tool} pr-title.yml conventional-commit"]["hit_limit"][0]["conclusion"] == "timed_out"
+    plain = core("durations", ["template-base"], gh)
+    assert plain.returncode == 1
+    check_plain(plain)
+    assert (
+        "near-limit" in plain.stdout
+        and "unmeasured" in plain.stdout
+        and "example-project  base-ci.yml / Secret scan" not in plain.stdout
+    )
+    gets_only(gh)
+
+
+def test_durations_short_cancel_is_left_out(rest) -> None:
+    jobs = by_name(core("durations", ["base"], rest(), as_json=True), "jobs")
+    # example-project's Checks was also cancelled after 3 minutes (a superseded push): not a limit hit
+    assert jobs[f"{USER}/example-project base-ci.yml Checks"]["hit_limit"] == []
+
+
+def test_durations_unreadable_variables_make_the_runner_unknown(rest) -> None:
+    fx = rest_fixture()
+    fx[f"repos/{USER}/example-project/actions/variables?per_page=30"] = {"status": 403}
+    jobs = by_name(core("durations", ["base"], rest(fx), as_json=True), "jobs")
+    row = jobs[f"{USER}/example-project base-ci.yml Secret scan"]
+    assert row["state"] == "unknown" and "CI_RUNNER not readable" in row["detail"]
+
+
+def test_durations_org_variable_reaches_selected_repos(rest) -> None:
+    fx = rest_fixture()
+    fx[f"orgs/{ORG}/actions/variables?per_page=30"] = ok(
+        {"variables": [{"name": "CI_TIMEOUT_MINUTES", "value": "45", "visibility": "selected"}]}
+    )
+    fx[f"orgs/{ORG}/actions/variables/CI_TIMEOUT_MINUTES/repositories?per_page=100"] = ok(
+        {"repositories": [{"full_name": f"{ORG}/org-site"}]}
+    )
+    fx[f"repos/{ORG}/org-site/actions/runs/301/jobs?filter=all&per_page=100"] = ok(
+        {"jobs": [job("Checks", "success", "2026-11-03T10:01:00+00:00", 20, HOSTED)]}
+    )
+    row = by_name(core("durations", ["base"], rest(fx), as_json=True), "jobs")[f"{ORG}/org-site base-ci.yml Checks"]
+    assert row["limit_minutes"] == 45 and row["state"] == "ok"
+
+
+def test_durations_bad_timeout_variable_is_unknown(rest) -> None:
+    fx = rest_fixture()
+    fx[f"repos/{USER}/example-tool/actions/variables?per_page=30"] = ok(
+        {"variables": [{"name": "CI_TIMEOUT_MINUTES", "value": "soon"}]}
+    )
+    row = by_name(core("durations", ["base"], rest(fx), as_json=True), "jobs")[f"{USER}/example-tool base-ci.yml ci"]
+    assert row["state"] == "unknown" and "not a number" in row["detail"]
+
+
+def test_durations_unreadable_answers_file_is_unknown(rest) -> None:
+    fx = rest_fixture()
+    fx[f"repos/{ORG}/org-app/contents/.copier-answers.base.yml"] = {"status": 403}
+    run = core("durations", ["base"], rest(fx), as_json=True)
+    assert run.returncode == 1
+    assert by_name(run)[f"{ORG}/org-app"]["state"] == "unknown"
+
+
+def test_durations_all_well_exits_0(rest) -> None:
+    fx = {k: v for k, v in rest_fixture().items() if "contents/" not in k}  # no projects at all
+    run = core("durations", ["base"], rest(fx), as_json=True)
+    assert run.returncode == 0, run.stdout
+    assert json.loads(run.stdout)["jobs"] == []
+
+
+@pytest.mark.parametrize(
+    "config",
+    [None, {"owners": [USER]}, {"owners": [USER], "releases": {"base": {"workflows": {"x": ["a"]}}}}],
+    ids=["missing", "no release", "bad workflow"],
+)
+def test_durations_without_config_is_unknown(config: object, rest) -> None:
+    run = core("durations", ["base"], rest(config=config), as_json=True)
+    assert run.returncode == 1
+    assert json.loads(run.stdout)["state"] == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("args", "code"),
+    [(["durations"], 2), (["durations", "nosuch"], 5), (["durations", "base", "extra"], 2), (["runners", "x"], 2)],
+    ids=lambda v: " ".join(v) if isinstance(v, list) else str(v),
+)
+def test_new_verbs_usage(args: list[str], code: int, rest) -> None:
+    run = core(args[0], args[1:], rest())
+    assert run.returncode == code
+    assert run.stdout == ""
+
+
+@pytest.mark.parametrize("verb", [["runners"], ["durations", "base"]], ids=" ".join)
+def test_new_verbs_gh_down_exits_4(verb: list[str], rest) -> None:
+    gh = rest()
+    gh["FAKE_GH_FAIL"] = "1"
+    run = core(verb[0], verb[1:], gh, as_json=True)
+    assert run.returncode == 4
+    assert run.stdout == "" and TOKEN not in run.stderr
