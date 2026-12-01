@@ -81,6 +81,8 @@ release's answers file at the root. For each project and listed job:
   **unmeasured** with no such run on its new runner (giving the longest run it does have from the
   workflow's latest runs, with its runner and date, or none); **unknown** when its runner, its limit
   variable or any run in the 30 days can't be read. A workflow the project doesn't have is `absent`.
+- a job no runner ever picked up (queued, then cancelled) never ran: it is left out of every measure and
+  counted as `never_ran`, which an unmeasured job's detail mentions.
 
 It reads every completed run of each workflow from the last 30 days (at least the latest ten) and the
 jobs of each (`GET /repos/{owner}/{repo}/actions/runs/{id}/jobs?filter=all`): one call per run, so it

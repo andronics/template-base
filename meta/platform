@@ -972,8 +972,12 @@ def judge(spec: dict, release: dict, project: dict, org: dict | None, found: dic
                 return {**row, "state": "unknown", "detail": "CI_TIMEOUT_MINUTES is not a number: its runs won't start"}
     row["limit_minutes"] = limit
     row["runner"] = " ".join(runner) if runner else None
-    jobs = [j for j in found["jobs"] if fnmatch.fnmatchcase(str(j.get("name", "")), spec["job"])]
-    window = [j for j in jobs if j.get("started_at") and parse_time(j["started_at"]) >= cutoff]
+    matching = [j for j in found["jobs"] if fnmatch.fnmatchcase(str(j.get("name", "")), spec["job"])]
+    recent = [j for j in matching if j.get("started_at") and parse_time(j["started_at"]) >= cutoff]
+    # A job no runner ever picked up (queued, then cancelled) never ran: no run time to measure or to hide.
+    jobs = [j for j in matching if j.get("runner_name")]
+    window = [j for j in recent if j.get("runner_name")]
+    row["never_ran"] = sum(j.get("conclusion") == "cancelled" for j in recent if not j.get("runner_name"))
     hits = []
     for job in window:
         seconds = job_seconds(job)
@@ -1023,6 +1027,8 @@ def judge(spec: dict, release: dict, project: dict, org: dict | None, found: dic
             else "no run of it to go on"
         )
         detail = f"unmeasured on its new runner ({row['runner']}); {have}"
+        if row["never_ran"]:
+            detail += f"; {plural(row['never_ran'], 'queued run')} never got a runner"
         if best:
             row["latest_longest"] = {
                 "seconds": job_seconds(best),

@@ -409,6 +409,10 @@ def rest_fixture() -> dict:
                 "jobs": [
                     job("Checks", "cancelled", "2026-10-20T10:01:00+00:00", 3, SELF),
                     job("ci", "cancelled", "2026-10-20T10:01:00+00:00", 340, SELF),
+                    # queued with no runner and cancelled a day later: it never ran, so it hit no limit
+                    job(
+                        "Workflow lint", "cancelled", "2026-10-20T10:01:00+00:00", 1440, {"labels": ["example-runner"]}
+                    ),
                 ]
             }
         ),
@@ -584,6 +588,8 @@ def test_durations_names_what_record_0009_names(rest) -> None:
     # The hosted 2m run doesn't measure it on its new runner; the old self-hosted one is given, with its date.
     lint = jobs[f"{project} base-ci.yml Workflow lint"]
     assert lint["longest_s"] is None
+    assert lint["hit_limit"] == [] and lint["never_ran"] == 1
+    assert "1 queued run never got a runner" in lint["detail"]
     assert lint["latest_longest"] == {"seconds": 240.0, "runner": "example-runner-1", "at": "2026-09-01T10:01:00+00:00"}
     assert "at least 340m 00s (cancelled)" in jobs[f"{project} base-ci.yml ci"]["detail"]
     assert jobs[f"{tool} base-ci.yml Checks"]["limit_minutes"] == 30
