@@ -45,6 +45,7 @@ jobs:
 
   update:
     needs: plan
+    # Hosted, never CI_RUNNER: it holds the update App's private key (see `plan`).
     runs-on: ubuntu-latest
     strategy:
       # In order, one at a time: each PR starts from main and stands alone.

@@ -39,10 +39,22 @@ def sh(*cmd: str, cwd: Path, env: dict[str, str] | None = None) -> str:
     return result.stdout
 
 
+def init(dst: Path) -> None:
+    """A new repository with git's automatic maintenance off.
+
+    After a commit, git starts `git maintenance run --auto` in the background; a test that then
+    copies the repository races it, and the copy fails on `.git/objects/maintenance.lock` vanishing
+    mid-copy. Off in the repository's own config, it stays off for every later command there.
+    """
+    sh("git", "init", "-q", "-b", "main", cwd=dst)
+    sh("git", "config", "maintenance.auto", "false", cwd=dst)
+    sh("git", "config", "gc.auto", "0", cwd=dst)
+
+
 def stage(src: Path, dst: Path, tag: str = "v1.0.0") -> Path:
     """A git copy of src's working tree, committed and tagged `tag`."""
     shutil.copytree(src, dst, ignore=IGNORE)
-    sh("git", "init", "-q", "-b", "main", cwd=dst)
+    init(dst)
     sh("git", "add", "-A", cwd=dst)
     sh(*GIT, "commit", "-qm", "stage", cwd=dst)
     sh("git", "tag", tag, cwd=dst)
@@ -56,7 +68,7 @@ def copy(template: Path, dst: Path, data: dict[str, object], **kwargs: object) -
 def commit(dst: Path) -> Path:
     """A rendered project as a fresh repository with one commit (the checks read git)."""
     if not (dst / ".git").exists():
-        sh("git", "init", "-q", "-b", "main", cwd=dst)
+        init(dst)
     sh("git", "add", "-A", cwd=dst)
     sh(*GIT, "commit", "-qm", "render", "--allow-empty", cwd=dst)
     return dst

@@ -15,7 +15,12 @@ workflow. It fails when:
     (decision 0008; an unmarked drop-in is the project's, whatever its name);
   - a composite file the stack overlay owns lacks an entry base depends on;
   - the project's .gitleaks.toml doesn't extend base's .gitleaks.base.toml (decision 0006);
-  - the files every AI assistant session loads are over their context budget.
+  - the files every AI assistant session loads are over their context budget;
+  - a template-owned workflow job's `runs-on` reads CI_RUNNER other than through GUARD,
+    or a template-owned workflow's jobs can't be read (decision 0009).
+
+It warns on standard error, never failing, for the same in a project's own workflow and for
+a `runs-on` naming `self-hosted` in any workflow.
 
     python3 scripts/base-contract.py   (scripts/checks.d/00-base.sh runs it)
 """
@@ -23,6 +28,7 @@ workflow. It fails when:
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import tomllib
@@ -80,6 +86,9 @@ ANSWERS = re.compile(r"^\.copier-answers\.(stack-)?([a-z0-9][a-z0-9-]*)\.yml$")
 DROP_INS = ["scripts/checks.d", "scripts/post-update.d", "scripts/bootstrap.d"]
 # A project's own drop-ins (decision 0008): templates number theirs 00-89 and never say `project`.
 PROJECT_DROP_IN = re.compile(r"^(9\d-|\d+-project[-.])")
+# A self-hosted runner only for a private repository (decision 0009): the one way to read CI_RUNNER.
+GUARD = "${{ github.event.repository.private && vars.CI_RUNNER || 'ubuntu-latest' }}"
+JOB = re.compile(r"^  ([A-Za-z_][\w-]*|\"[^\"]+\"|'[^']+'):\s*(#.*)?$")
 
 
 def owners(root: Path, errors: list[str]) -> dict[str, bool]:
@@ -207,15 +216,101 @@ def check_budget(root: Path, errors: list[str]) -> None:
             )
 
 
+def workflow_jobs(text: str) -> dict[str, list[str]] | None:
+    """Each job's lines under the top-level `jobs:` (keys at two spaces), or None if unreadable."""
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if re.match(r"jobs:\s*(#.*)?$", line)), None)
+    if start is None:  # `jobs: {}` is readable: no jobs
+        return {} if re.search(r"^jobs:\s*\{\s*\}\s*(#.*)?$", text, re.M) else None
+    jobs: dict[str, list[str]] = {}
+    current: list[str] | None = None
+    for line in lines[start + 1 :]:
+        body = line.lstrip(" ")
+        if not body or body.startswith("#"):
+            continue
+        indent = len(line) - len(body)
+        if body.startswith("\t") and indent < 4:
+            return None  # tab indentation
+        if indent == 0:
+            break  # the next top-level key
+        if indent == 2:
+            if not (match := JOB.match(line)):
+                return None  # flow style, a list, or another indentation
+            current = jobs.setdefault(match.group(1).strip("\"'"), [])
+        elif current is None or indent < 4:
+            return None
+        else:
+            current.append(line)
+    return jobs
+
+
+def runs_on(lines: list[str]) -> str:
+    """A job's `runs-on:` value with any lines nested under it, comments dropped."""
+    for i, line in enumerate(lines):
+        if match := re.match(r"    runs-on:(.*)$", line):
+            value = [match.group(1)]
+            for more in lines[i + 1 :]:
+                if len(more) - len(more.lstrip(" ")) <= 4:
+                    break
+                value.append(more)
+            return "\n".join(re.sub(r"(^|\s)#.*$", "", v).strip() for v in value).strip()
+    return ""
+
+
+def check_runners(root: Path, errors: list[str], warnings: list[str]) -> None:
+    """Only GUARD reads CI_RUNNER (decision 0009): an error if template-owned, else a warning."""
+    workflows = (root / ".github/workflows").glob("*")
+    for path in sorted(p for p in workflows if p.suffix in (".yml", ".yaml") and p.is_file()):
+        rel = path.relative_to(root).as_posix()
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError as e:  # its marker can't be read either: the project's
+            warnings.append(f"warning: {rel}: can't read it to check its runners: {e}")
+            continue
+        except OSError as e:
+            warnings.append(f"warning: {rel}: can't read it to check its runners: {e}")
+            continue
+        owned = MARKER.search("\n".join(text.splitlines()[:12]))
+        report, level = (errors.append, "error") if owned else (warnings.append, "warning")
+        jobs = workflow_jobs(text)
+        if jobs is None:
+            report(
+                f"{level}: {rel}: can't read its jobs to check their runners: write `jobs:`"
+                " in block style, job keys at two spaces and their keys at four, with no tabs"
+            )
+            continue
+        for job, lines in jobs.items():
+            if any(line.startswith("    uses:") for line in lines):
+                continue  # a calling job: the called workflow's jobs pick their runner
+            value = runs_on(lines)
+            if "CI_RUNNER" in value and value.strip("\"'") != GUARD:
+                report(
+                    f"{level}: {rel}: job {job} reads CI_RUNNER without the guard, so a public"
+                    f" repository could run on a self-hosted runner: write runs-on: {GUARD}"
+                    " (template-base decision 0009)"
+                )
+            if "self-hosted" in value:
+                warnings.append(
+                    f"warning: {rel}: job {job} names self-hosted in runs-on, which no guard keeps"
+                    f" off a public repository: prefer runs-on: {GUARD} with CI_RUNNER set"
+                )
+
+
 def main() -> int:
     root = Path(__file__).resolve().parents[1]
     errors: list[str] = []
+    warnings: list[str] = []
     found = owners(root, errors)
     check_slots(root, errors)
     check_owners(root, found, errors)
     check_composites(root, errors)
     check_gitleaks(root, errors)
     check_budget(root, errors)
+    check_runners(root, errors, warnings)
+    for warning in warnings:  # standard error: checks.sh's standard output stays `00-base OK`
+        print(warning, file=sys.stderr)
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            print(f"::warning::{warning.removeprefix('warning: ')}", file=sys.stderr)
     if errors:
         print("\n".join(errors))
         return 1

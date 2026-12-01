@@ -1,6 +1,12 @@
 # Template-owned: template-base. Change it there and pull it in with `copier update`.
 # The one required check is `ci`, whatever the stack: point branch protection at it.
 # Stack jobs live in the stack overlay's stack-ci.yml (a slot); checks in scripts/checks.d/.
+#
+# CI_RUNNER (a repository variable, one runner label): in a private repository, these jobs
+# run on that runner instead of ubuntu-latest. A public repository always runs hosted, set
+# or not: a self-hosted runner must never run a public repository's or a fork's code
+# (template-base decision 0009). The runner needs each job's tools on its PATH or in
+# $CI_TOOLS_BIN; unset the variable to go hosted.
 name: CI
 
 # Branches are checked through their PR: pushing to a branch with an open PR
@@ -22,7 +28,7 @@ concurrency:
 jobs:
   secrets:
     name: Secret scan
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,7 +41,7 @@ jobs:
 
   personal-data:
     name: Personal data guard
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # PERSONAL_DATA_DENYLIST is an optional repository secret: one string per line.
@@ -47,10 +53,17 @@ jobs:
 
   checks:
     name: Checks
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # uv's cache and Pythons in the runner's temp folder, as on a hosted runner: on CI_RUNNER its
+      # defaults are under $HOME, where one job's download becomes the next job's tool
+      # (template-base decision 0009).
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        env:
+          UV_PYTHON_INSTALL_DIR: ${{ runner.temp }}/uv-python-dir
+        with:
+          cache-local-path: ${{ runner.temp }}/setup-uv-cache
       # Every template's checks, in order: scripts/checks.d/* (00-base first).
       - name: scripts/checks.sh
         run: sh scripts/checks.sh
@@ -61,7 +74,7 @@ jobs:
 
   workflows:
     name: Workflow lint
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The version and arguments live in the script: the tool on PATH or in the runner's tools
@@ -75,7 +88,7 @@ jobs:
     name: ci
     if: always()
     needs: [secrets, [% if personal_data_guard %]personal-data, [% endif %]checks, stack, workflows]
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: Every job passed
         env:
@@ -90,7 +103,7 @@ jobs:
   metadata:
     name: GitHub's About box
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Matches .github/repository.toml?
