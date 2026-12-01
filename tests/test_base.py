@@ -128,6 +128,29 @@ def test_ci_has_one_required_check(project: Path) -> None:
     assert "sh scripts/checks.sh" in json.dumps(jobs["checks"])
 
 
+GUARD = "${{ github.event.repository.private && vars.CI_RUNNER || 'ubuntu-latest' }}"
+# Decision 0009: the jobs that may run self-hosted, by rendered file; template-update.yml's stay hosted.
+GUARDED = {"base-ci.yml": {"secrets", "personal-data", "checks", "workflows", "ci", "metadata"},
+           "pr-title.yml": {"conventional-commit"}, "base-dependabot-automerge.yml": {"automerge"}}  # fmt: skip
+HOSTED = {"template-update.yml": {"plan", "update"}}
+
+
+def test_public_repositories_stay_hosted(base_src: Path, tmp_path: Path) -> None:
+    """Every base job reads CI_RUNNER only through the guard, so a public repository never runs
+    on a self-hosted runner; the template update holds an App key and never leaves the hosted runner."""
+    copy(base_src, tmp_path, {**BASE, "personal_data_guard": True, "dependabot_automerge": "patch"})
+    workflows = tmp_path / ".github/workflows"
+    assert {p.name for p in workflows.glob("*.yml")} == set(GUARDED) | set(HOSTED)
+    for name, jobs in {**GUARDED, **HOSTED}.items():
+        parsed = yaml.safe_load((workflows / name).read_text())["jobs"]
+        runners = {job: spec["runs-on"] for job, spec in parsed.items() if "uses" not in spec}
+        assert runners == dict.fromkeys(jobs, GUARD if name in GUARDED else "ubuntu-latest"), name
+    reads = [line for p in workflows.glob("*.yml") for line in p.read_text().splitlines() if "vars.CI_RUNNER" in line]
+    assert len(reads) == 8 and all(line.strip() == f"runs-on: {GUARD}" for line in reads), reads
+    header = (workflows / "base-ci.yml").read_text().split("\nname:")[0]
+    assert "CI_RUNNER" in header and "public repository always runs hosted" in header
+
+
 @pytest.mark.parametrize(("owner", "is_org", "owners"), [("metalayerlab", True, "@metalayerlab/maintainers"),
                                                           ("andronics", False, "@andronics")])  # fmt: skip
 def test_code_owners_default(base_src: Path, tmp_path: Path, owner: str, is_org: bool, owners: str) -> None:

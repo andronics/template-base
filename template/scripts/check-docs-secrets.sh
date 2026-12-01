@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 checks="${1:-secrets}"
 
 # The tool itself, pinned by version: on PATH first, then in the runner's tools folder
-# ($CI_TOOLS_BIN, default the desktop runner's), and used only when it reports exactly the
+# ($CI_TOOLS_BIN, default ~/.local/share/actions-runner/tools/bin), and used only when it reports exactly the
 # pinned version; otherwise the pinned Docker image below (A42: binary first, Docker as fallback).
 find_tool() {
     local name="$1" want="$2" flag="$3" cand

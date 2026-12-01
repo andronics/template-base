@@ -26,6 +26,22 @@ Base always goes first: the overlay reads its answers from `.copier-answers.base
 
 The Definition of done in every project is `sh scripts/checks.sh` plus the Docker secret scan.
 
+## Self-hosted runners
+
+Base's CI jobs run on `ubuntu-latest` unless a **private** repository sets the repository variable
+`CI_RUNNER` to one runner label; then they run on that runner. A public repository always runs hosted,
+whatever the variable says, so a fork's PR never reaches a self-hosted runner
+([0009](docs/decisions/0009-ci-speed-and-safety-defaults.md)). Every job that may move reads it only as
+
+```yaml
+runs-on: ${{ github.event.repository.private && vars.CI_RUNNER || 'ubuntu-latest' }}
+```
+
+and the contract (`00-base.sh`) fails a template-owned job that reads `CI_RUNNER` any other way; in a
+project's own workflow, or for a `runs-on` naming `self-hosted`, it warns. `template-update.yml` always runs
+hosted: it holds the update App's key. The runner needs each job's pinned tools on its `PATH` or in
+`$CI_TOOLS_BIN`, with no `sudo` and no Docker. Unset `CI_RUNNER` to go back to hosted at once.
+
 ## Versions
 
 Releases start at `v1.0.0` (release-please), so this line is never mistaken for project-template's `v0.1.x`.

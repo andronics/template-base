@@ -50,6 +50,26 @@ def second_stack(p: Path) -> None:
     copy(STUB, p, {"stub_name": "other"}, overwrite=True)
 
 
+GUARD = "${{ github.event.repository.private && vars.CI_RUNNER || 'ubuntu-latest' }}"
+UNGUARDED = "${{ vars.CI_RUNNER || 'ubuntu-latest' }}"
+BASE_MARK = "# Template-owned: template-base.\n"  # base-x.yml: no stack name, which overlays retarget
+
+
+def workflow(name: str, runs_on: str, marker: str = "", jobs: str = "") -> Callable[[Path], None]:
+    """A workflow with one job on `runs_on`, or with `jobs` as written."""
+    body = jobs or f"jobs:\n  build:\n    runs-on: {runs_on}\n    steps:\n      - run: echo hi\n"
+    return write(f".github/workflows/{name}", f"{marker}name: x\non: push\n{body}")
+
+
+CALLING = "jobs:\n  call:\n    uses: ./.github/workflows/stack-ci.yml\n    runs-on: ${{ vars.CI_RUNNER }}\n"
+FLOW = "jobs: {build: {runs-on: ubuntu-latest, steps: [{run: echo}]}}\n"
+TABS = "jobs:\n\tbuild:\n\t\truns-on: ubuntu-latest\n"
+
+
+def not_utf8(p: Path) -> None:
+    (p / ".github/workflows/mine.yml").write_bytes(b"name: \xff\xfe\n")
+
+
 FEATURE = "# Template-owned: template-docker. A feature overlay's workflow.\nname: x\non: push\njobs: {}\n"
 BREAKS = {
     "a second stack overlay": (second_stack, "exactly one stack overlay"),
@@ -97,6 +117,14 @@ BREAKS = {
                               'path = ".gitleaks.base.toml"'),
     "no .gitleaks.toml": (remove(".gitleaks.toml"), "error: .gitleaks.toml:"),
     "invalid .gitleaks.toml": (write(".gitleaks.toml", "[extend\n"), "error: .gitleaks.toml:"),
+    # Decision 0009: a template-owned job reads CI_RUNNER only through the guard.
+    "an unguarded base job": (edit(".github/workflows/base-ci.yml", GUARD, UNGUARDED),
+                              "error: .github/workflows/base-ci.yml: job secrets reads CI_RUNNER without the guard"),
+    "an unguarded template job": (workflow("base-x.yml", "${{ vars.CI_RUNNER }}", BASE_MARK),
+                                 "error: .github/workflows/base-x.yml: job build reads CI_RUNNER without the guard"),
+    "a guard in a list": (workflow("base-x.yml", f"[{GUARD}]", BASE_MARK), "job build reads CI_RUNNER without the guard"),
+    "unreadable template jobs": (workflow("base-x.yml", "", BASE_MARK, FLOW), "error: .github/workflows/base-x.yml: can't read its jobs"),
+    "tab-indented template jobs": (workflow("base-x.yml", "", BASE_MARK, TABS), "error: .github/workflows/base-x.yml: can't read its jobs"),
 }  # fmt: skip
 
 
@@ -116,6 +144,9 @@ ALLOWED = {
     "a project drop-in": write("scripts/checks.d/50-mine.sh", "echo mine\n"),
     "a project post-update step": write("scripts/post-update.d/90-project-x.sh", "echo mine\n"),
     "a project check": write("scripts/checks.d/90-project-x.sh", "echo mine\n"),
+    "a guarded project job": workflow("mine.yml", GUARD),
+    "a guarded template job": workflow("base-x.yml", f'"{GUARD}"  # quoted, with a comment', BASE_MARK),
+    "a calling job": workflow("base-x.yml", "", BASE_MARK, CALLING),
     "a project gitleaks entry": edit(".gitleaks.toml", "\n# [[allowlists]]", '\n[[allowlists]]\nstopwords = ["x"]\n#'),
     "a feature overlay": lambda p: (
         write(".copier-answers.docker.yml", "_src_path: gh:andronics/template-docker\n")(p),
@@ -133,3 +164,33 @@ def test_contract_allows(case: str, project: Path, tmp_path: Path) -> None:
     ALLOWED[case](dst)
     result = checks(commit(dst))
     assert result.returncode == 0, result.stdout + result.stderr
+    assert "warning" not in result.stderr, result.stderr
+
+
+# A project's own workflow, or `self-hosted` anywhere: a warning, never a failure (decision 0009).
+WARNS = {
+    "an unguarded project job": (workflow("mine.yml", UNGUARDED), "mine.yml: job build reads CI_RUNNER without the guard"),
+    "a self-hosted project job": (workflow("mine.yml", "[self-hosted, linux]"), "mine.yml: job build names self-hosted"),
+    "a self-hosted list": (workflow("mine.yml", "\n      - self-hosted\n      - linux"), "mine.yml: job build names self-hosted"),
+    "a self-hosted template job": (edit(".github/workflows/pr-title.yml", GUARD, "[self-hosted]"),
+                                   "pr-title.yml: job conventional-commit names self-hosted"),
+    "unreadable project jobs": (workflow("mine.yml", "", jobs=FLOW), "warning: .github/workflows/mine.yml: can't read its jobs"),
+    "a project workflow that isn't UTF-8": (not_utf8, "warning: .github/workflows/mine.yml: can't read it"),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("case", WARNS)
+def test_contract_warns(case: str, project: Path, tmp_path: Path) -> None:
+    """Warnings go to standard error, and as annotations under GitHub Actions: the overlays' tests
+    hold checks.sh's standard output to `00-base OK` first."""
+    dst = tmp_path / "p"
+    shutil.copytree(project, dst)
+    change, message = WARNS[case]
+    change(dst)
+    commit(dst)
+    for env, annotated in (({}, False), ({"GITHUB_ACTIONS": "true"}, True)):
+        result = checks(dst, env=env)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert result.stdout.splitlines()[0] == "00-base OK", result.stdout
+        assert message in result.stderr and "warning" not in result.stdout, result.stderr
+        assert ("::warning::" in result.stderr) == annotated, result.stderr
