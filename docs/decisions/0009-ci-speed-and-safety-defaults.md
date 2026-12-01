@@ -2,7 +2,7 @@
 
 <!-- Add a line for this record to the index in docs/decisions/README.md (CI checks). -->
 
-Status: Proposed
+Status: Approved (2026-12-01)
 Date: 2026-12-01
 Authors: Stephen Cox
 
@@ -113,7 +113,9 @@ has a runner, and approval of outside contributors' runs:
   organisation, also its runner groups (`GET /orgs/{org}/actions/runner-groups`), where a group that allows
   public repositories and has runners counts as a runner on each public repository. A public repository with
   a runner is a failure. An endpoint it can't read is reported as unknown, never as a pass. It is read-only
-  and built as a check in this repository's `meta/platform` module.
+  and built as a check in this repository's `meta/platform` module. It runs on the access that exists: no
+  token gains a scope for it. Adding `admin:org` is the maintainer's hands-on step and a question of its
+  own. What it can't read stays unknown.
 - **A public repository found with a runner** is reported to whoever keeps that repository and to the
   arbiter, and the runner comes off. Until it does, the repository requires approval for all outside
   contributors' workflow runs (`approval_policy: all_external_contributors`). That setting is a stopgap, not
@@ -149,15 +151,25 @@ actions run on the runner's own Node.
 | base | GitHub's About box (`metadata`, `main` only) | `python3`, `gh` | Yes |
 | base | PR title | nothing beyond the runner (a JavaScript action) | Yes |
 | base | Dependabot auto-merge | `gh` | Yes |
-| python | Test (each matrix Python) | uv (installs the matrix Python itself); `apt-get` with `sudo` for any `build:` package in `contrib/system-packages.txt` | **Only when the project lists no `build:` package** (or the runner already has them): see open question 1 |
-| python | Breaking API changes (services) | `curl`, `tar`, `sha256sum`; downloads oasdiff 1.35.0 into `$HOME/.local/bin` | Yes, but it writes into the runner's home: see open question 3 |
-| python | Integration tests (`integration_ci`) | as Test, plus `runtime:` packages and whatever the project's integration tests use | **Not when it lists packages, or its tests need Docker or a device:** see open question 2 |
+| python | Test (each matrix Python) | uv (installs the matrix Python itself); `apt-get` with `sudo` for any `build:` package in `contrib/system-packages.txt` | **Only when the project lists no `build:` package**, or the runner has `apt-get` and the step can verify each one is there: see resolved question 1 |
+| python | Breaking API changes (services) | `curl`, `tar`, `sha256sum`; downloads oasdiff 1.35.0 into `$HOME/.local/bin` | Yes, but today it writes into the runner's home: see resolved question 3 |
+| python | Integration tests (`integration_ci`) | as Test, plus `runtime:` packages and whatever the project's integration tests use | **Not when it lists packages, unless the runner has `apt-get` and the step can verify each one is there (resolved question 1), or when its tests need Docker or a device (resolved question 2)** |
 | python | Markdown lint | markdownlint-cli2 0.24.0 in the tools folder, and `node` on `PATH` to run it | Yes, once installed |
 | python | Docs updated with the code | `python3` | Yes |
 | python | The no-docs-needed label exists (`main` only) | `gh` | Yes |
 
 A job that fails for a missing tool fails loudly: the scripts exit with an error naming the tool and Docker
-when `CI=true`. The `System packages` step is the exception: without `sudo` it skips silently.
+when `CI=true`. Today the `System packages` step is the exception: without `sudo` it skips silently.
+template-python's guard PR ends that on a self-hosted runner (resolved question 1):
+
+- **A runner with `apt-get`:** the step checks each listed package, and fails naming the missing ones when it
+  can't install them. Only here can a project have its packages on its runner (installed by the runner's
+  admin).
+- **A runner without `apt-get`:** `dpkg -s` is never treated as evidence there (such a runner can have
+  `/usr/bin/dpkg` and report Debian packages missing whatever is installed). With any package listed for
+  that job, the step fails, names the listed packages and says why. The project leaves `CI_RUNNER` unset or
+  its keeper holds the update.
+- **A GitHub-hosted runner** behaves as today.
 
 ### 4. The time limit: 15 minutes, overridable
 
@@ -315,7 +327,7 @@ Go, Python and TypeScript each test two versions (fewer when the project's minim
 - **Parsing workflows with a YAML library in the contract:** the contract is stdlib-only and runs before
   anything is installed. *Rejected.*
 
-On approval, the rejected options go into TODO.md's "Decided against" list.
+The rejected options are in TODO.md's "Decided against" list.
 
 ## Consequences
 
@@ -392,33 +404,38 @@ once the tool condition holds (step 2). The repositories' Template CI and the ti
 comment (rendered) and in this repository's README. No AI-facing file changes, so the context budget is
 untouched.
 
-## Open questions
+## Resolved questions
 
-1. **The Python Test and Integration jobs install system packages with `sudo`, which the runner lacks.**
-   Without it the `System packages` step skips silently, and the job fails later, or passes against what
-   happens to be installed. Recommendation: in template-python's guard PR, make the step check each listed
-   package is installed (`dpkg -s`) and fail naming the missing ones when it can't install them. A project
-   that lists packages either has them on its runner (installed by the runner's admin) or doesn't set
-   `CI_RUNNER`. Why: a loud failure in the update PR is what the "tools in place, or hold the update"
-   condition needs.
-2. **Integration tests that need Docker or a device can't run on a runner with no Docker socket.** The
-   template can't know which tests do. Recommendation: no template change; the job list in section 3 says
-   so, and the keeper of such a project holds its update, or leaves `CI_RUNNER` unset, until it moves those
-   tests. Why: a template-level split of jobs by runner would be an answer for a few projects in every
-   project.
+Approved by the arbiter for the maintainer, 2026-12-01, with each open question answered as recommended,
+question 1 as changed here:
+
+1. **The Python Test and Integration jobs install system packages with `sudo`, which the runner lacks. What
+   should the `System packages` step do?** Without `sudo` it skips silently, and the job fails later, or
+   passes against what happens to be installed. In template-python's guard PR, on a runner with `apt-get`,
+   the step checks each listed package is installed and fails naming the missing ones when it can't install
+   them; a project that lists packages either has them on that runner (installed by the runner's admin) or
+   doesn't set `CI_RUNNER`. On a runner without `apt-get`, `dpkg -s` is never treated as evidence (such a
+   runner can have `/usr/bin/dpkg` and report Debian packages missing whatever is installed): with any
+   package listed for that job, the step fails, names the listed packages and says why, and the project
+   leaves `CI_RUNNER` unset or its keeper holds the update. A hosted runner behaves as today. Why: a loud
+   failure in the update PR is what the "tools in place, or hold the update" condition needs.
+2. **Integration tests that need Docker or a device can't run on a runner with no Docker socket. Should the
+   template change?** No: the template can't know which tests do. The job list in section 3 says so, and the
+   keeper of such a project holds its update, or leaves `CI_RUNNER` unset, until it moves those tests. Why: a
+   template-level split of jobs by runner would be an answer for a few projects in every project.
 3. **The Breaking API job installs oasdiff into `$HOME/.local/bin`, which on a self-hosted runner persists
-   into every later job.** Recommendation: in template-python's guard PR, install it under `$RUNNER_TEMP`
-   instead, and make the rule that a template job on `CI_RUNNER` installs nothing outside `$RUNNER_TEMP` and
-   the workspace (the runner's tool cache, which `setup-uv` uses, excepted). Why: one job's download
-   shouldn't become another job's tool.
-4. **The contract's limit rule starts as a warning and becomes an error only after every overlay carries
-   limits (rollout steps 4 and 6).** Recommendation: yes. Why: otherwise a base update turns projects red on
-   an overlay's jobs, and so does every overlay's Template CI, which renders base's `main`. The decision to
-   fail only template-owned jobs set out to avoid exactly that. The cost is one more base release.
-5. **An unknown visibility goes hosted.** A private repository whose event lacked the field would run
-   hosted, and fail if its hosted jobs are blocked. Recommendation: keep it: visibly failing beats silently
-   running on a runner. No current guarded job runs on `schedule` or `workflow_run`, the two events where the
-   field is undocumented.
-6. **The hold on this record's own merge.** Recommendation: merge it as `docs(decisions):` as usual and hold
-   the release PR it opens (the release hold above), rather than retitle it as a hidden type. Why: the
-   record is documentation, and the hold already covers every releasable commit.
+   into every later job. Where should it go?** In template-python's guard PR, it is installed under
+   `$RUNNER_TEMP`, and the rule is that a template job on `CI_RUNNER` installs nothing outside
+   `$RUNNER_TEMP` and the workspace (the runner's tool cache, which `setup-uv` uses, excepted). Why: one
+   job's download shouldn't become another job's tool.
+4. **Should the contract's limit rule start as a warning and become an error only after every overlay carries
+   limits (rollout steps 4 and 6)?** Yes. Why: otherwise a base update turns projects red on an overlay's
+   jobs, and so does every overlay's Template CI, which renders base's `main`. The decision to fail only
+   template-owned jobs set out to avoid exactly that. The cost is one more base release.
+5. **Should an unknown visibility go hosted?** Yes, keep it: visibly failing beats silently running on a
+   runner. A private repository whose event lacked the field would run hosted, and fail if its hosted jobs
+   are blocked. No current guarded job runs on `schedule` or `workflow_run`, the two events where the field
+   is undocumented.
+6. **How should this record's own merge be held?** It merges as `docs(decisions):` as usual, and the release
+   PR it opens is held (the release hold above), rather than retitled as a hidden type. Why: the record is
+   documentation, and the hold already covers every releasable commit.
