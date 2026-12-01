@@ -19,8 +19,10 @@ workflow. It fails when:
   - a template-owned workflow job's `runs-on` reads CI_RUNNER other than through GUARD,
     or a template-owned workflow's jobs can't be read (decision 0009).
 
-It warns on standard error, never failing, for the same in a project's own workflow and for
-a `runs-on` naming `self-hosted` in any workflow.
+It warns on standard error, never failing, for the same in a project's own workflow, for
+a `runs-on` naming `self-hosted` in any workflow, and for a job with `runs-on` and no
+`timeout-minutes` in any workflow, or any workflow whose jobs it can't read for that (decision
+0009; a template-owned job without one becomes an error once every overlay carries limits).
 
     python3 scripts/base-contract.py   (scripts/checks.d/00-base.sh runs it)
 """
@@ -88,6 +90,8 @@ DROP_INS = ["scripts/checks.d", "scripts/post-update.d", "scripts/bootstrap.d"]
 PROJECT_DROP_IN = re.compile(r"^(9\d-|\d+-project[-.])")
 # A self-hosted runner only for a private repository (decision 0009): the one way to read CI_RUNNER.
 GUARD = "${{ github.event.repository.private && vars.CI_RUNNER || 'ubuntu-latest' }}"
+# The limit of a job that runs on pull requests (decision 0009): 15 minutes unless raised.
+LIMIT = "${{ fromJSON(vars.CI_TIMEOUT_MINUTES || '15') }}"
 JOB = re.compile(r"^  ([A-Za-z_][\w-]*|\"[^\"]+\"|'[^']+'):\s*(#.*)?$")
 
 
@@ -257,22 +261,33 @@ def runs_on(lines: list[str]) -> str:
     return ""
 
 
-def check_runners(root: Path, errors: list[str], warnings: list[str]) -> None:
-    """Only GUARD reads CI_RUNNER (decision 0009): an error if template-owned, else a warning."""
+# Each workflow's path, whether it is template-owned, and its jobs (None if unreadable).
+Workflows = list[tuple[str, bool, dict[str, list[str]] | None]]
+
+
+def read_workflows(root: Path, warnings: list[str]) -> Workflows:
+    """Each workflow's path, whether it is template-owned, and its jobs (None if unreadable)."""
+    found: Workflows = []
     workflows = (root / ".github/workflows").glob("*")
     for path in sorted(p for p in workflows if p.suffix in (".yml", ".yaml") and p.is_file()):
         rel = path.relative_to(root).as_posix()
         try:
             text = path.read_text(encoding="utf-8")
         except UnicodeDecodeError as e:  # its marker can't be read either: the project's
-            warnings.append(f"warning: {rel}: can't read it to check its runners: {e}")
+            warnings.append(f"warning: {rel}: can't read it to check its runners and limits: {e}")
             continue
         except OSError as e:
-            warnings.append(f"warning: {rel}: can't read it to check its runners: {e}")
+            warnings.append(f"warning: {rel}: can't read it to check its runners and limits: {e}")
             continue
-        owned = MARKER.search("\n".join(text.splitlines()[:12]))
+        owned = bool(MARKER.search("\n".join(text.splitlines()[:12])))
+        found.append((rel, owned, workflow_jobs(text)))
+    return found
+
+
+def check_runners(workflows: Workflows, errors: list[str], warnings: list[str]) -> None:
+    """Only GUARD reads CI_RUNNER (decision 0009): an error if template-owned, else a warning."""
+    for rel, owned, jobs in workflows:
         report, level = (errors.append, "error") if owned else (warnings.append, "warning")
-        jobs = workflow_jobs(text)
         if jobs is None:
             report(
                 f"{level}: {rel}: can't read its jobs to check their runners: write `jobs:`"
@@ -296,6 +311,28 @@ def check_runners(root: Path, errors: list[str], warnings: list[str]) -> None:
                 )
 
 
+def check_limits(workflows: Workflows, warnings: list[str]) -> None:
+    """Every job with `runs-on` has a `timeout-minutes` (decision 0009): a warning for now, whoever
+    owns the file. A calling job can't carry one; the called workflow's jobs do."""
+    for rel, _owned, jobs in workflows:
+        if jobs is None:
+            warnings.append(
+                f"warning: {rel}: can't read its jobs to check their time limits: write `jobs:`"
+                " in block style, job keys at two spaces and their keys at four, with no tabs"
+            )
+            continue
+        for job, lines in jobs.items():
+            if any(line.startswith("    uses:") for line in lines):
+                continue
+            keys = {m[1] for line in lines if (m := re.match(r"    ([\w-]+):", line))}
+            if "runs-on" in keys and "timeout-minutes" not in keys:
+                warnings.append(
+                    f"warning: {rel}: job {job} has no timeout-minutes, so a hung run holds its"
+                    f" runner for 360 minutes: add timeout-minutes: {LIMIT} (template-base decision"
+                    " 0009; a template-owned job without one will fail)"
+                )
+
+
 def main() -> int:
     root = Path(__file__).resolve().parents[1]
     errors: list[str] = []
@@ -306,7 +343,9 @@ def main() -> int:
     check_composites(root, errors)
     check_gitleaks(root, errors)
     check_budget(root, errors)
-    check_runners(root, errors, warnings)
+    workflows = read_workflows(root, warnings)
+    check_runners(workflows, errors, warnings)
+    check_limits(workflows, warnings)
     for warning in warnings:  # standard error: checks.sh's standard output stays `00-base OK`
         print(warning, file=sys.stderr)
         if os.environ.get("GITHUB_ACTIONS") == "true":

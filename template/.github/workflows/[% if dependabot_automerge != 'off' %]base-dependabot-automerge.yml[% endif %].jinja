@@ -11,6 +11,7 @@ jobs:
   automerge:
     if: github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ${{ github.event.repository.private && vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: ${{ fromJSON(vars.CI_TIMEOUT_MINUTES || '15') }}
     permissions:
       contents: write
       pull-requests: write

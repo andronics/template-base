@@ -7,6 +7,11 @@
 # or not: a self-hosted runner must never run a public repository's or a fork's code
 # (template-base decision 0009). The runner needs each job's tools on its PATH or in
 # $CI_TOOLS_BIN; unset the variable to go hosted.
+#
+# CI_TIMEOUT_MINUTES (a repository variable, a whole number of minutes): every job here, and
+# each job in stack-ci.yml, stops after it, 15 when unset (template-base decision 0009). Raise it
+# for a slow project rather than editing this file; a value that isn't a number fails the run.
+# The `ci` job writes each job's times to the run summary and warns at 70% of the limit.
 name: CI
 
 # Branches are checked through their PR: pushing to a branch with an open PR
@@ -29,6 +34,7 @@ jobs:
   secrets:
     name: Secret scan
     runs-on: ${{ github.event.repository.private && vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: ${{ fromJSON(vars.CI_TIMEOUT_MINUTES || '15') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,6 +48,7 @@ jobs:
   personal-data:
     name: Personal data guard
     runs-on: ${{ github.event.repository.private && vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: ${{ fromJSON(vars.CI_TIMEOUT_MINUTES || '15') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # PERSONAL_DATA_DENYLIST is an optional repository secret: one string per line.
@@ -54,6 +61,7 @@ jobs:
   checks:
     name: Checks
     runs-on: ${{ github.event.repository.private && vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: ${{ fromJSON(vars.CI_TIMEOUT_MINUTES || '15') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # uv's cache and Pythons in the runner's temp folder, as on a hosted runner: on CI_RUNNER its
@@ -75,6 +83,7 @@ jobs:
   workflows:
     name: Workflow lint
     runs-on: ${{ github.event.repository.private && vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: ${{ fromJSON(vars.CI_TIMEOUT_MINUTES || '15') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The version and arguments live in the script: the tool on PATH or in the runner's tools
@@ -89,7 +98,34 @@ jobs:
     if: always()
     needs: [secrets, [% if personal_data_guard %]personal-data, [% endif %]checks, stack, workflows]
     runs-on: ${{ github.event.repository.private && vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: ${{ fromJSON(vars.CI_TIMEOUT_MINUTES || '15') }}
+    # actions: read for the timing summary's jobs API call.
+    permissions:
+      contents: read
+      actions: read
     steps:
+      # The timing summary (decision 0009) never decides `ci`: a failed or slow checkout, a missing
+      # script or a missing python3 costs the summary only. The last step alone decides.
+      - name: Fetch the timing script
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci-timing.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Job timings
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_TIMEOUT_MINUTES: ${{ vars.CI_TIMEOUT_MINUTES || '15' }}
+        run: |
+          if [ -f scripts/ci-timing.py ] && command -v python3 > /dev/null 2>&1; then
+            python3 scripts/ci-timing.py
+          else
+            echo "::notice::no timing summary: scripts/ci-timing.py or python3 is missing"
+          fi
       - name: Every job passed
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
@@ -104,6 +140,7 @@ jobs:
     name: GitHub's About box
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ${{ github.event.repository.private && vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: ${{ fromJSON(vars.CI_TIMEOUT_MINUTES || '15') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Matches .github/repository.toml?

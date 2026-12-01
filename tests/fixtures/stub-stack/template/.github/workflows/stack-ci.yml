@@ -9,5 +9,6 @@ permissions:
 jobs:
   stub:
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ fromJSON(vars.CI_TIMEOUT_MINUTES || '15') }}
     steps:
       - run: echo "no stack jobs"

@@ -42,6 +42,21 @@ project's own workflow, or for a `runs-on` naming `self-hosted`, it warns. `temp
 hosted: it holds the update App's key. The runner needs each job's pinned tools on its `PATH` or in
 `$CI_TOOLS_BIN`, with no `sudo` and no Docker. Unset `CI_RUNNER` to go back to hosted at once.
 
+## Time limits
+
+Every base job stops after 15 minutes unless the project sets the repository variable
+`CI_TIMEOUT_MINUTES` to a higher whole number of minutes; no template-owned file changes
+([0009](docs/decisions/0009-ci-speed-and-safety-defaults.md)). Each job that runs on a pull request reads it as
+
+```yaml
+timeout-minutes: ${{ fromJSON(vars.CI_TIMEOUT_MINUTES || '15') }}
+```
+
+and a value that isn't a number fails the run before it starts. The scheduled template update has fixed
+limits instead. `ci` writes every job's queued time, run time, share of the limit and slowest step to the
+run summary (`scripts/ci-timing.py`), and warns on a job that reached 70% of its limit; it never changes
+the result. The contract (`00-base.sh`) warns, for now, on any job with `runs-on` and no `timeout-minutes`.
+
 ## Versions
 
 Releases start at `v1.0.0` (release-please), so this line is never mistaken for project-template's `v0.1.x`.
