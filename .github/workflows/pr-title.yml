@@ -39,3 +39,74 @@ jobs:
           subjectPatternError: |
             "{subject}" should start lower-case and not end with a full stop:
             it becomes a line in CHANGELOG.md.
+
+  # Repository tooling, never rendered (template-base's decision 0009, section 6). release-please hides
+  # build, ci, test and chore, so a change to what `copier update` delivers under one of them is never
+  # released.
+  hidden-type:
+    runs-on: ubuntu-latest
+    steps:
+      - name: No hidden commit type on a template change
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          import json
+          import os
+          import re
+          import sys
+          import urllib.request
+
+          HIDDEN = ("build", "ci", "test", "chore")
+          # What `copier update` delivers: these folders, and this file.
+          FOLDERS = ("template/", "includes/")
+          FILE = "copier.yml"
+
+
+          def fail(message):
+              print(f"::error::{message}")
+              sys.exit(1)
+
+
+          def get(path):
+              request = urllib.request.Request(
+                  f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/{path}",
+                  headers={
+                      "Accept": "application/vnd.github+json",
+                      "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+                  },
+              )
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  return json.load(response)
+
+
+          # The file names are the PR author's: they stay Python values, and are printed with repr().
+          try:
+              pull = f"pulls/{int(os.environ['PR_NUMBER'])}"
+              reported = int(get(pull)["changed_files"])
+              files, page, batch = [], 1, None
+              while batch is None or len(batch) == 100:
+                  batch = get(f"{pull}/files?per_page=100&page={page}")
+                  if not isinstance(batch, list):
+                      raise ValueError("the file list isn't a list")
+                  files += batch
+                  page += 1
+              # A rename counts under both names: moving a file out of the template changes it too.
+              names = {n for f in files for n in (f["filename"], f.get("previous_filename")) if n}
+          except Exception as error:
+              fail(f"Can't read the PR's file list: {error!r}")
+          if len(files) < reported:
+              fail(f"The file list holds {len(files)} of the PR's {reported} files: can't tell what it changes.")
+
+          kind = re.split(r"[(!:]", os.environ["PR_TITLE"], maxsplit=1)[0].strip().lower()
+          delivered = sorted(n for n in names if n == FILE or n.startswith(FOLDERS))
+          if kind in HIDDEN and delivered:
+              for name in delivered:
+                  print(f"delivered: {name!r}")
+              fail(
+                  f"'{kind}:' releases nothing, and this PR changes what `copier update` delivers. "
+                  "Retitle it feat: or fix: (or docs:, refactor:, perf: or revert:)."
+              )
+          print(f"OK: {len(files)} files, {len(delivered)} delivered by `copier update`.")
