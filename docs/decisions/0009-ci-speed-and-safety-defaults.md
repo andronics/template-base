@@ -168,7 +168,8 @@ template-python's guard PR ends that on a self-hosted runner (resolved question 
 - **A runner without `apt-get`:** `dpkg -s` is never treated as evidence there (such a runner can have
   `/usr/bin/dpkg` and report Debian packages missing whatever is installed). With any package listed for
   that job, the step fails, names the listed packages and says why. The project leaves `CI_RUNNER` unset or
-  its keeper holds the update.
+  its keeper holds the update. *Amended (section 10, approved 2026-12-01):* where such a runner has
+  `pacman`, a project may list pacman names under their own keys, checked with `pacman -T`.
 - **A GitHub-hosted runner** behaves as today.
 
 ### 4. The time limit: 15 minutes, overridable
@@ -302,6 +303,213 @@ Go, Python and TypeScript each test two versions (fewer when the project's minim
 | Printing the slowest tests | **Left out:** each stack overlay's own change |
 | A database feature overlay | **Left out:** none until a second project needs one |
 
+### 10. Amendment (approved 2026-12-01): a pacman package check
+
+**Status: Approved (2026-12-01).** Sections 1 to 9 stay approved as written; this section takes effect only
+once approved, and nothing in it is built before then.
+
+**Why.** On a self-hosted runner without `apt-get`, section 3 fails a Test or Integration job with any listed
+package, because nothing can show the package is installed. A self-hosted runner without `apt-get` that has
+`pacman` can show it: `pacman -T` reads the local package database, needs no `sudo` and installs nothing.
+Projects that list system packages and whose runner is such a machine hold template-python's 2.6.6 update
+until then. The arbiter decided on 2026-12-01, for the maintainer, that this record gains the check, on six
+conditions, stated here as given:
+
+1. The pacman path applies only where `apt-get` is absent and `pacman` is present. Runners with `apt-get`,
+   GitHub-hosted ones included, behave as the record says now.
+2. It installs nothing and uses no `sudo`. A missing package fails the step and is named. Installing a
+   package on a runner is a change to a live system by its own owner and go, not part of this.
+3. It fails closed: a job with apt packages listed and no pacman list for them fails as today; so does
+   `pacman -T` failing in any way, or the step not being able to tell. No name is translated, and build and
+   runtime lists are each checked for the jobs that need them.
+4. Names are passed to `pacman -T` as arguments after `--`, never run through a shell as text. The keeper of
+   each project keeps its two lists matching.
+5. Before building, the platform shows the package database is readable inside the runner's sandbox. The
+   sandbox is not loosened for this: if it can't read it, the question comes back.
+6. The amendment comes to the arbiter as a PR before any code, and the check ships as a releasable commit.
+
+**Condition 5, shown (2026-12-01).** For every runner that will use this, the platform ran `pacman -T -- …`
+read-only in a transient unit carrying exactly that runner's restricting properties (read-only system,
+hidden home, private temporary folder, no new privileges, its inaccessible paths). Inside each, the database
+was readable on a read-only mount; installed names gave exit 0 and no output; missing names gave exit 127
+and printed only the missing ones; a name beginning with `-` and one holding `*`, after `--`, were reported
+missing as literal text. In each, paths the sandbox hides were unreadable (controls), and the same paths were
+readable outside it, so the restrictions were in force. Nothing was loosened or written. The evidence is kept
+outside this public repository. Outside the sandbox, `pacman -T` gave exit 1 for a configuration file it
+couldn't read or a bad path, 255 for a database it couldn't open, and 127 naming every name for an empty one.
+
+**Where it lives.** template-python's `scripts/system-packages.sh` (template-owned), the only place the
+`System packages` step's logic is today (section 1: a copied script, thin YAML). The workflow steps don't
+change: Test runs `bash scripts/system-packages.sh build`, Integration `… build runtime`.
+
+#### The list format
+
+`contrib/system-packages.txt` stays project-owned (`_skip_if_exists`) and gains two optional keys:
+
+```text
+build: gcc libfoo-dev
+runtime: fuse3
+pacman-build: gcc libfoo
+pacman-runtime: fuse3
+```
+
+- **`pacman-build:`** holds the pacman names for what `build:` lists; **`pacman-runtime:`** for `runtime:`.
+  The key starts the line, in lower case, with the colon straight after it; names follow, separated by
+  spaces or tabs; a key may repeat, and its lines add up, as `build:` and `runtime:` do. Lines starting `#`
+  are comments. There is no trailing comment: a `#` after the key is read as a name and fails (below).
+- **No translation.** The step never maps an apt name to a pacman name or back. The project's keeper keeps
+  each pair of lists matching (condition 4).
+- **Optional.** A file without the new keys means what it means today.
+
+**Every reader of the file, and why none can misread the new keys.** Each matches a key anchored at the
+start of the line, and a line starting `pacman-` matches none of `^build:`, `^runtime:` or
+`^(build|runtime):`.
+
+| Reader | Where (file:line) | What it matches |
+|---|---|---|
+| template-python, the System packages step | `template/scripts/system-packages.sh:19-20` (v2.6.6) | `sed -nE "s/^(build):…"` or `^(build\|runtime):`, built from the step's own fixed arguments |
+| template-python, Dockerfile builder stage | `template/[% if container_image %]Dockerfile[% endif %].jinja:14-15` (v2.6.6) | `sed -n 's/^build://p'` |
+| template-python, Dockerfile runtime stage | same file, `:44-45` | `sed -n 's/^runtime://p'` |
+| template-python, the inline steps before 2.6.6 (still in projects not yet updated) | the rendered `stack-ci.yml` of those projects | `grep -q '^build:…'`, `sed -n 's/^build://p'`; `grep -qE '^(build\|runtime):…'`, `sed -nE 's/^(build\|runtime)://p'` |
+| template-typescript, Test and Integration steps | `template/.github/workflows/stack-ci.yml.jinja:33,35` and `:94,96` (v2.1.7) | as the line above |
+| template-typescript, Dockerfile | `template/[% if container_image %]Dockerfile[% endif %].jinja:13-14` and `:43-44` (v2.1.7) | `^build:`, `^runtime:` |
+| template-go, Test and Integration steps | `template/.github/workflows/stack-ci.yml.jinja:40,42` and `:123,125` (v1.0.4) | `^build:`; `^(build\|runtime):` |
+| template-go, Dockerfile builder stage | `template/[% if container_image %]Dockerfile[% endif %].jinja:15-16` (v1.0.4) | `^build:` (its runtime image installs nothing, `:52`) |
+| template-python's tests | `tests/test_python.py:236` writes the file; `tests/test_interpose_config.py:37` asserts the Dockerfile's `sed` text | nothing read from a project |
+
+template-base, template-container, template-obsidian and template-actors don't read the file. The other
+mentions (`.agents/stack.md.jinja`, the testing wiki page, README, `copier.yml` help text and the overlays'
+own records) are prose. So a project can add the pacman keys before it takes the update that reads them,
+and an apt-get path, hosted or self-hosted, never sees them.
+
+#### What the step does
+
+The job's lists are the step's arguments: `build` for Test, `build runtime` for Integration. For those lists
+only, A is the apt names (`build:`, `runtime:`) and P the pacman names (`pacman-build:`, `pacman-runtime:`).
+"Self-hosted" is as today: `RUNNER_ENVIRONMENT` is not `github-hosted`. `apt-get` and `pacman` are present
+when `command -v` finds them.
+
+| Runner | `apt-get` | `pacman` | Lists for the job | Result |
+|---|---|---|---|---|
+| any | any | any | A and P empty | Pass: "none listed", on every runner, as today. `pacman` is never run |
+| GitHub-hosted | any | any | A not empty | As today: installs A with `apt-get` and `sudo` where both run, else skips. P is never read |
+| GitHub-hosted | any | any | A empty, P not empty | As today for an empty A: nothing to install. P is never read |
+| self-hosted | yes | any | A or P not empty | As today: each name in A must be installed (`dpkg-query`), else fail naming the missing. P is never read, even where `pacman` is present too |
+| self-hosted | no | no | A or P not empty | Fail, naming the listed packages: nothing on this runner can show them installed (today's message for A; for P, that the runner has no `pacman`) |
+| self-hosted | no | yes | for one list, its A part not empty and its P part empty | Fail as today, naming that list's apt packages, and saying its `pacman-` key is empty |
+| self-hosted | no | yes | every list with apt names has pacman names | Check each list's P part with `pacman -T` (below). Pass only if every call says satisfied |
+
+Each list is judged on its own, so the Integration job fails if `runtime:` has names and `pacman-runtime:`
+has none, whatever `pacman-build:` holds. The Test job judges `build` only, as today. A P part with names
+whose A part is empty is still checked. All failures are collected and reported, one `::error::` line each,
+and the step exits 1 if there is any; it writes nothing and installs nothing on any path.
+
+#### The call, and how each result is read
+
+For each list with names in its P part, in order, one call:
+
+```sh
+LC_ALL=C timeout 60 pacman -T -- "${names[@]}"
+```
+
+with the names checked as below and never fewer than one (`pacman -T` with no names exits 0, which would
+prove nothing). Standard output is captured; standard error goes to the log as it is and decides nothing
+(pacman can print warnings there, such as a missing sync database, whatever its exit code). No option other than `-T` is passed: the runner's
+own configuration and database are what count.
+
+| Exit code | Standard output | Read as |
+|---|---|---|
+| 0 | empty | All names satisfied: an installed package has that name or provides it |
+| 127 | one or more lines, each exactly one of the names passed | Those names are missing: fail, naming them and the list's key |
+| 0 | anything | Can't tell: fail |
+| 127 | empty, or any line that isn't one of the names passed | Can't tell: fail (this is also what the shell or `timeout` returns when `pacman` can't be run) |
+| any other (1 bad configuration or arguments, 255 database unreadable, 124 timed out, 126 not executable, 128 or more killed by a signal) | anything | Can't tell: fail, with the code |
+
+**What "can't tell" covers,** each a failure that says the step couldn't tell and names the list: every row
+above marked so; a name that fails the name rule; and the file not being readable. "Satisfied" is
+`pacman -T`'s meaning: a package of that name is installed or an installed package provides it. An empty
+database shows every name missing, so it fails too.
+
+#### How names are read and passed
+
+- The script reads `contrib/system-packages.txt` line by line with `read -r` and no `eval`, `xargs`,
+  `sh -c` or unquoted command substitution. A line is a pacman line when it begins with the exact text
+  `pacman-<list>:` for one of the step's lists; the rest of the line is split into words with `read -r -a`,
+  which neither expands globs nor runs anything. The script also sets `set -f`, so no expansion anywhere can
+  glob.
+- **The name rule.** Each name must match `^[A-Za-z0-9@_+][A-Za-z0-9@._+-]*$`, tested with the C locale:
+  pacman's own package-name characters, with no leading `-` or `.`. A name that doesn't (a leading `-`, a
+  glob character such as `*`, `?` or `[`, a version constraint such as `>=`, a `#`, a `$`, a quote, a
+  carriage return) fails the step, named, before `pacman` runs.
+- **Passing.** The checked names go to `pacman` as separate quoted arguments, `"${names[@]}"`, after `--`.
+  So a name could never become an option even without the rule: shown on the runners themselves, where
+  `-foo` and `z*` after `--` came back as missing names.
+- Error messages print names as data (`printf '%s'`), never as a format string.
+
+#### Tests
+
+In template-python, extending `tests/test_python.py`'s `PACKAGE_CASES`, offline, with a fake `pacman` that
+logs its arguments and answers from the case (installed names, or a forced exit code and output):
+
+- every existing case, unchanged;
+- hosted, both kinds of keys: installs only A; `pacman` never called;
+- self-hosted with `apt-get` and `pacman`: the `dpkg-query` path; `pacman` never called;
+- self-hosted without either, P only: fails;
+- self-hosted without `apt-get`, with `pacman`: all satisfied passes and the log holds `pacman -T -- <names>`;
+  one missing fails naming only it; A with no P fails as today and `pacman` is never called; Integration
+  with `pacman-build:` but no `pacman-runtime:` for a listed `runtime:` fails; Test with the same file passes
+  (it judges `build` only); P empty everywhere passes and `pacman` is never called;
+- names that break the rule (`-foo`, `z*` with a file `zsh` in the working folder, `$(touch x)`, `zsh>=1`)
+  each fail, named literally, `pacman` never called, and no file appears;
+- `pacman` answering 0 with output, 127 with no output, 127 with an unlisted name, 1, 124 and 255 each fail as
+  "can't tell";
+- every rendered reader's `sed` expression (the Dockerfile's two stages, and the hosted path) run over a file
+  holding both kinds of keys yields only the apt names.
+
+The overlay's render, contract and budget tests stay green: the one-line change to `.agents/stack.md.jinja`
+counts against the AI-facing budget.
+
+#### Commit, release and rollout
+
+1. This amendment, approved by the arbiter, merges here as `docs(decisions):`. Its release here changes no
+   template file.
+2. template-python, one PR titled `feat: check pacman packages on self-hosted runners without apt-get`: the
+   script, the tests, the comment in `template/contrib/system-packages.txt` describing the two keys (new
+   projects only: the file is project-owned), the README paragraph on self-hosted runners, the testing wiki
+   page and the `contrib/` row in `.agents/stack.md.jinja`. `feat:` because it adds keys a project can use;
+   it releases as the next minor version. Reviewed, CI green, then its release PR merges. Nothing else is
+   held for it: both guards are released.
+3. **A project holding the 2.6.6 update** (its keeper's step, in that project):
+   1. Adds `pacman-build:` and `pacman-runtime:` lines matching its apt lists, in an ordinary PR. Safe at
+      once: no reader in any released template reads them (the table above).
+   2. Lets the next weekly run refresh its held template-python update PR (it reuses one branch per
+      template) to the release with the check, or runs `copier update` locally. 2.6.6 is never merged alone.
+   3. The update PR runs its new step on the project's runner. It merges only when `System packages` passes
+      there; if a package is missing, the runner's owner installs it under their own go (condition 2), or the
+      keeper keeps holding.
+4. template-go and template-typescript gain nothing now. When each adopts the runner switch (section 2), its
+   `System packages` step adopts this behaviour with it.
+
+**Rollback.** In a project: unset `CI_RUNNER` (its jobs go hosted, where P is never read), or empty its
+`pacman-` keys (it fails closed as today). In template-python: revert as `fix:` and release; the projects'
+`pacman-` lines stay harmless, as no other reader reads them.
+
+**Alternatives considered for this section.**
+
+- **Translating Debian names to pacman names:** names differ without a rule, and a wrong guess would pass a
+  missing package. *Rejected* (condition 3).
+- **Installing with `pacman -S`:** needs `sudo`, which the runner must not have. *Rejected* (condition 2).
+- **`pacman -Q` instead of `-T`:** it exits 1 both for a missing package and for a bad configuration, so a
+  failure can't be told from a missing package. `-T` gives missing names their own code, 127. *Rejected.*
+- **Reading the package database's files directly:** reimplements libalpm's format, and its version changes.
+  *Rejected.*
+- **One `pacman:` key for every job:** the Test job would check runtime packages it doesn't need, and the
+  Integration job couldn't tell which apt list a pacman name stands for. *Rejected* (condition 3).
+- **No change, or a runner with `apt-get` for these projects:** the two other options the arbiter weighed;
+  each leaves the projects held until a different runner exists. *Rejected* by the arbiter's decision.
+
+These rejected options are in TODO.md's "Decided against" list.
+
 ## Alternatives considered
 
 - **Logic as reusable workflows, or composite actions, in template-base:** one copy, but every project's CI
@@ -419,6 +627,8 @@ question 1 as changed here:
    package listed for that job, the step fails, names the listed packages and says why, and the project
    leaves `CI_RUNNER` unset or its keeper holds the update. A hosted runner behaves as today. Why: a loud
    failure in the update PR is what the "tools in place, or hold the update" condition needs.
+   *Amended (section 10, approved 2026-12-01):* a pacman package check for a runner without
+   `apt-get` that has `pacman`.
 2. **Integration tests that need Docker or a device can't run on a runner with no Docker socket. Should the
    template change?** No: the template can't know which tests do. The job list in section 3 says so, and the
    keeper of such a project holds its update, or leaves `CI_RUNNER` unset, until it moves those tests. Why: a
@@ -439,3 +649,22 @@ question 1 as changed here:
 6. **How should this record's own merge be held?** It merges as `docs(decisions):` as usual, and the release
    PR it opens is held (the release hold above), rather than retitled as a hidden type. Why: the record is
    documentation, and the hold already covers every releasable commit.
+
+## Resolved questions (section 10)
+
+Approved by the arbiter for the maintainer, 2026-12-01, with each open question answered as recommended:
+
+1. **Key names: `pacman-build:` and `pacman-runtime:`?** Yes. Why: they name the apt list each stands for,
+   no reader matches them, and a future list (a `test:` list is in template-python's TODO) gets
+   `pacman-test:` the same way.
+2. **`feat:` for template-python's change?** Yes. Why: projects gain keys they can use; `fix:` would hide a
+   new file format in a patch release. Either is releasable (condition 6).
+3. **Names only: the name rule refuses version constraints (`zsh>=5`) and anything else `pacman -T` would
+   accept as a dependency?** Yes. Why: the decision is about package names, and the narrower input is the
+   one that can't be misread.
+4. **"Satisfied" includes a name an installed package provides (for example `sh`, provided by `bash`)?**
+   Yes. Why: it is what `pacman -T` means, and what a build or a test needs is the command or library, not a
+   package of that exact name.
+5. **A 60-second limit on each `pacman -T` call?** Yes. Why: the call reads a local database and takes well
+   under a second; a hang fails the step at once ("can't tell") rather than holding the runner until the job
+   limit.
