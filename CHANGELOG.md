@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.5.0](https://github.com/andronics/template-base/compare/v2.4.1...v2.5.0) (2026-12-01)
+
+
+### ✨ Features
+
+* bound CI jobs and report their timings ([#72](https://github.com/andronics/template-base/issues/72)) ([b7c04ef](https://github.com/andronics/template-base/commit/b7c04ef659973f5bd8762db5f2c2322f28720e30))
+
+
+### 📚 Documentation
+
+* **decisions:** approve 0009's amendment, a pacman package check ([#69](https://github.com/andronics/template-base/issues/69)) ([0d6fa69](https://github.com/andronics/template-base/commit/0d6fa69847a4320820c98e68dc510f613c554091))
+
 ## [2.4.1](https://github.com/andronics/template-base/compare/v2.4.0...v2.4.1) (2026-12-01)
 
 
