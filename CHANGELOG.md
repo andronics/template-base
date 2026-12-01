@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.4.1](https://github.com/andronics/template-base/compare/v2.4.0...v2.4.1) (2026-12-01)
+
+
+### 🐛 Bug Fixes
+
+* keep public repositories off self-hosted runners ([#68](https://github.com/andronics/template-base/issues/68)) ([7f2d58f](https://github.com/andronics/template-base/commit/7f2d58fe9e0a6d241c68ef930c494412ec474a3c))
+
+
+### 📚 Documentation
+
+* **decisions:** approve 0009, CI speed and safety defaults ([#65](https://github.com/andronics/template-base/issues/65)) ([1028e5f](https://github.com/andronics/template-base/commit/1028e5ffb5f21a4776c03cabbf0cd748d1d69e9a))
+
 ## [2.4.0](https://github.com/andronics/template-base/compare/v2.3.0...v2.4.0) (2026-11-04)
 
 
