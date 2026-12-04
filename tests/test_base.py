@@ -113,6 +113,35 @@ def test_template_problems_are_reported(project: Path) -> None:
     assert "Template problem found?" in (project / ".github/pull_request_template.md").read_text()
 
 
+AGENT_RULES = [  # decision 0010, one phrase per point, and How to work rules 1 and 2 word for word
+    "## Briefing another agent", "The brief stands alone: it has none of this session.",
+    "Name each principle, standard or decision in full", "Separate decided from open",
+    "use its issues, never a PR", "the user owns the repo? File it, give the link. If not, draft it for their yes.",
+    "Say an agent filed it, as a request, not approval", "in a public repo, nothing private",
+    "7. Review your own change once", "always security and data loss", "known limits",
+    "a third round needs the user's yes", "Stop and say so.", "Others' reviews aren't limited.",
+    "4. Choose what can be undone and say so.", "when the answer is the user's and changes what follows, or can't be undone",
+    "or bypass a permission denial, hook or rule; if one seems wrong, say so.",
+    "1. Changing a convention is the user's call: propose it, don't apply it.",
+    "gets a design record where `.agents/stack.md` says: **stop for approval**.",
+]  # fmt: skip
+
+
+def test_agent_rules(project: Path) -> None:
+    """Briefing, acting through issues, review loops and choosing reach every project (decision 0010)."""
+    agents = (project / "AGENTS.md").read_text()
+    assert [rule for rule in AGENT_RULES if rule not in agents] == []
+    assert "Asking the user something?" not in agents
+
+
+def test_edit_hook_advice_files_issues(project: Path) -> None:
+    """The boundary hook's advice agrees with AGENTS.md: not every issue is drafted (decision 0010)."""
+    denied = edit_hook(project, str(Path.home() / "elsewhere/repo/file.txt"))
+    assert denied.returncode == 2
+    assert "file it if the user owns the repository, else draft it for the user to confirm" in denied.stderr
+    assert "search first, then draft it" not in denied.stderr
+
+
 def test_agents_point_at_the_stack(project: Path) -> None:
     assert "@.agents/stack.md" in (project / "CLAUDE.md").read_text()
     assert "@./.agents/stack.md" in (project / "GEMINI.md").read_text()
