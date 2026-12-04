@@ -98,8 +98,8 @@ that globs the root. Seeded for dotfiles:
 packages_dir = "pkgs"           # "." when the packages sit at the root
 not_packages = []               # root layout only: top-level directories that aren't packages
 
-[stow]                          # what the driver passes to stow; the dry run uses the same
-ignore = ['\.((pre|post)?(un)?install|fold)', 'README\.md', 'LICENSE', '\.gitignore']
+[stow]                          # what the driver passes to stow, copied exactly; the dry run uses the same
+ignore = ['\.((?:pre|post)?(?:un)?install|fold)|README\.md|LICENSE|\.gitignore|\.git|\.DS_Store']
 no_folding = true               # --no-folding ...
 fold_marker = ".fold"           # ... unless the package holds this file
 hooks = [".preinstall", ".install", ".postinstall", ".preuninstall", ".uninstall", ".postuninstall"]
@@ -110,13 +110,24 @@ desktop = ["shell", "desktop"]
 
 [tests]
 glob = ["tests/*.zsh", "tests/*.sh", "tests/*.bash"]
+exclude = ["tests/theme-contrast-*.zsh"]   # measurements that report and never fail
 timeout = 120                   # seconds per test
-apt = ["zsh"]                   # what CI installs for the tests
+apt = ["zsh"]                   # what CI installs for the tests: proved on a clean runner at adoption (step 6)
+env = { TOOL_JOURNAL = "off" }  # set in every test's environment (section 5): keeps the tool journal quiet
+pass = []                       # names passed through from the caller, each one a deliberate leak
 
 [lint]
-zsh = []                        # globs of zsh files with no shebang (sourced fragments)
-exclude = []                    # globs never linted
+zsh = [                         # zsh files with no shebang: rc files, .d fragments, library, completions
+  "pkgs/*/.zshenv", "pkgs/*/.config/zsh/.z*", "pkgs/*/.config/zsh/.z*.d/*",
+  "pkgs/*/.config/zsh/completions/*", "pkgs/*/.local/share/dotlib/*",
+]
+exclude = ["**/*.md", "**/.gitkeep"]   # globs never linted
 ```
+
+The seed copies the driver's ignore list as one regex, exactly as the driver passes it. `\.git` matters
+beyond hygiene: a submodule inside a package carries a `.git` file, which must never be linked. The
+`[lint] zsh` globs matter too: most of a zsh setup is sourced fragments with no shebang (about 76 of
+dotfiles' rc, fragment and completion files), which a shebang test alone would never check.
 
 - **The packages directory.** With `packages_dir` a subdirectory, only its directories are packages, and
   nothing base or this overlay adds can be one. With `.`, the packages are the root's non-dot directories
@@ -143,7 +154,7 @@ exclude = []                    # globs never linted
 | `.agents/stack.md` | The rules in section 8, at most about 2,800 characters (section 7) |
 | `.gitignore` | Base's entries (`.env`, `.env.*`, `secrets/`, `*.pem`, `*.key`, `private/`, the local Claude files, the graphify caches), plus the overlay's scratch paths. The project's own lines go below a "the project's lines" comment, where `copier update`'s merge keeps them |
 | `.pre-commit-config.yaml` | gitleaks, shellcheck (pinned with CI), and `sh scripts/checks.sh`, for `pre-commit run` by hand or from the project's own hooks. Never installed by the template (section 7) |
-| `.claude/settings.json` | Base's lists and hook, plus denies: `Bash(stow:*)` (the dry-run script runs `stow -n` itself), `Bash(git-crypt init*)`, `Bash(git-crypt unlock*)`, `Bash(git-crypt lock*)`, `Bash(git stash*)`, `Bash(git pull *--autostash*)`, `Read(**/*.env)`. A project adds `Read` denies for its other encrypted patterns and its private submodules' paths |
+| `.claude/settings.json` | Base's lists and hook, plus denies: `Bash(stow:*)` (the dry-run script runs `stow -n` itself), `Bash(git-crypt init*)`, `Bash(git-crypt unlock*)`, `Bash(git-crypt lock*)`, `Bash(git stash*)`, `Bash(git pull *--autostash*)`, `Read(**/*.env)`. A project adds `Read` denies for its other encrypted patterns and its private submodules' paths. No deny names the driver: the overlay doesn't know it, and a project's routine read-only driver commands (a crypt check, regenerating completions) must stay usable |
 | `README.md` | Seeded once (`_skip_if_exists`): the packages, the profiles and how to install. An existing README is kept untouched; the contract only needs the file to exist |
 | `.github/dependabot.yml` | `github-actions` only. No `gitsubmodule` ecosystem: Dependabot would need the private submodules |
 | `.github/pull_request_template.md` | Base's "Template problem found?" item, plus a checklist: which packages and profiles the change touches; links added, moved or removed (and so what each host must restow); git-crypt files staged encrypted; tests isolated |
@@ -161,12 +172,34 @@ missing; installs nothing) and `docs/design/0000-template.md` (template-go's, wi
 |---|---|---|---|
 | Secret scan | Base's gitleaks job (0006, 0007) | base `secrets` | `scripts/check-docs-secrets.sh` |
 | Layout | `.stow-packages.toml` is valid; the packages directory exists; every profile names real packages; every package is in a profile (a warning); in a root layout, no unlisted root directory | base `checks`, via `20-stow.sh` | `sh scripts/checks.sh` |
-| git-crypt plaintext | For every path whose `filter` attribute is `git-crypt` (read from that commit's `.gitattributes`, `git check-attr --source`), the blob must start with git-crypt's header `\0GITCRYPT\0`, read with `git cat-file`: no key, no unlock, no working tree. On a PR, every commit in `base..head`; on a push, `HEAD`; locally, `HEAD` and the index. Also fails when a `.gitattributes` file is itself marked for encryption. A repository with no `filter=git-crypt` passes with one line | base `checks`, via `20-stow.sh` | same |
+| git-crypt plaintext | For every path whose `filter` attribute is `git-crypt` (read from that commit's `.gitattributes`, `git check-attr --source`), the blob must start with git-crypt's header `\0GITCRYPT\0`, read with `git cat-file`: no key, no unlock, no working tree. On a PR, every commit in `base..head`; on a push, `HEAD`; locally, `HEAD` and the index. Each path is checked against the base side's patterns as well as its own commit's, so a commit can't drop the attribute and add plaintext in one go; removing a `filter=git-crypt` pattern fails unless the same change adds a `stow-check: crypt-pattern-removed <why>` line to `.gitattributes`. Also fails when a `.gitattributes` file is itself marked for encryption. A repository with no `filter=git-crypt` passes with one line | base `checks`, via `20-stow.sh` | same |
 | Tracked links | Every symlink git tracks resolves inside the checkout (a link into a private submodule's empty directory is reported, not failed) | base `checks`, via `20-stow.sh` | same |
 | Record index | Every `docs/design/NNNN-*.md` has a line in `docs/design/README.md` and a valid `Status:` | base `checks`, via `20-stow.sh` | same |
 | Lint | shellcheck at error level over every sh and bash file (by shebang or `.sh`/`.bash`), and at warning level over those a PR adds or changes; `zsh -n` over every zsh file (shebang, `.zsh`, or `[lint] zsh` globs). shellcheck at a pinned version, downloaded and checksum-checked; zsh from apt | stack `lint` | `sh scripts/stow-lint.sh` |
-| Dry run | `stow -n -v` of each package alone, then of each profile's packages together, into a fresh empty directory as the target, with the file's ignore and folding settings. Fails on any conflict, and if a file named in `[stow] hooks` would be linked. On a PR, lists the package files deleted or renamed, for the job summary: the links each host must restow | stack `dry-run` | `python3 scripts/stow-dry-run.py` |
-| Tests | Each test in `[tests] glob`, by its interpreter, one at a time, with: `HOME`, `XDG_*_HOME` and `XDG_RUNTIME_DIR` set to a fresh temporary directory; `TMUX` and `TMUX_PANE` unset and `TMUX_TMPDIR` temporary (so tmux can't reach a running server); `DISPLAY`, `WAYLAND_DISPLAY` and `DBUS_SESSION_BUS_ADDRESS` unset; `umask 022`; stdin from `/dev/null`; `[tests] timeout` per test. A test whose header holds `stow-test: local-only <why>` is skipped in CI with a notice naming why | stack `tests` | `python3 scripts/stow-tests.py` (the same isolation) |
+| Dry run | `stow -n -v` of each package alone, then of each profile's packages together, from a temporary tree of the tracked package files into a fresh empty directory as the target, with the file's ignore and folding settings. Fails on any conflict, and if a file named in `[stow] hooks` would be linked. On a PR, lists the package files deleted or renamed, for the job summary: the links each host must restow | stack `dry-run` | `python3 scripts/stow-dry-run.py` |
+| Tests | Each test in `[tests] glob` and not in `[tests] exclude`, by its interpreter, one at a time, under the isolation below, with `[tests] timeout` per test. A test whose header holds `stow-test: local-only <why>` is skipped in CI with a notice naming why | stack `tests` | `python3 scripts/stow-tests.py` (the same isolation) |
+
+**Test isolation is an allowlist, not a denylist.** The runner starts each test with `env -i` and passes
+only: `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_RUNTIME_DIR`
+and `TMPDIR`, all inside a fresh temporary directory; `PATH` built from the system directories (`/usr/bin`,
+`/bin`, `/usr/sbin`, `/sbin`) plus the runner's shim directory, never a user's own bin directories;
+`LANG` and `LC_ALL` as `C.UTF-8`; `TERM=dumb`; and what the project adds in its file: `[tests] env`
+(names set to fixed values, such as turning a logging hook off) and `[tests] pass` (names passed through). So a shell's config-directory variable, a shell-library path,
+a GPG home, an SSH agent socket, a password-store path, a window-manager socket and every other variable
+of the person running it stay out of a local run as they are out of CI. Also `umask 022` and stdin from
+`/dev/null`.
+
+**tmux never reaches a running server.** A test calls tmux with `-L <name>` or `-S <socket>` on every
+call, server cleanup (`kill-server`) included: stack.md says so. The runner puts a `tmux` shim first on
+`PATH` that refuses, with a message naming the test, any call without `-L` or `-S` other than `tmux -V`,
+and otherwise runs the real tmux. `TMUX` and `TMUX_PANE` are absent and `TMUX_TMPDIR` points into the
+temporary directory, but only as an extra layer: if that directory is missing, tmux falls back to its
+default socket, so the shim and the flags are what count.
+
+**Every script works from `git ls-files`.** Lint, the layout check, the dry run and the doctor list files
+with `git ls-files`, never by walking the working tree, and skip submodule paths entirely (gitlinks, mode
+`160000`, and everything below them). The dry run stows from a temporary tree of the tracked package files,
+not the checkout, so a populated private submodule never shows up in its output or its logs.
 
 What CI never runs, and no template hook either: the project's driver or its hook files; `stow` without
 `-n`, or against any real home; anything with the git-crypt key, `git-crypt unlock`, `pass` or GPG; a
@@ -177,7 +210,8 @@ read `CI_RUNNER`, because a dotfiles test exercises code written for a desktop);
 **The doctor**, `scripts/stow-doctor.sh`, is the one script that looks at the real home, and only when run
 by hand, never in CI or a hook. It reads and reports; it changes nothing:
 
-- `stow -n` of each installed package against `$HOME` lists real files in the way (class 2);
+- `stow -n` of each installed package, from a temporary tree of its tracked files (no submodule paths),
+  against `$HOME` lists real files in the way (class 2);
 - links under `$HOME` that point into this checkout and no longer resolve, and files in an installed
   package with no link (class 1);
 - group- or world-writable files in the packages directory, and the current umask (class 5);
@@ -199,7 +233,8 @@ every PR commit, with the project's own pre-commit gate left as it is.
 | `README.md` | The project's, kept (section 4) |
 | `.gitignore` | The overlay's composite; the project's lines are carried in below the marker in the adoption PR |
 | `.gitattributes` | Neither template renders one: the project's, untouched |
-| `.githooks/`, `core.hooksPath` | Untouched. Nothing installs pre-commit (section 7); the project's hooks may call `pre-commit run` or `sh scripts/checks.sh` if it wants |
+| `.githooks/`, `core.hooksPath` | Left as they are, including any chain from the project's hooks to the user's global hooks. Nothing installs pre-commit (section 7); the project's hooks may call `pre-commit run` or `sh scripts/checks.sh` if it wants |
+| Merge method | Neither template sets one: base's `.github/repository.toml` holds only the About box, and base adds no ruleset to a project. A project that merges by rebase keeps doing so. Base's `pr-title.yml` assumes squash merges, but it only checks the title and isn't required |
 | `docs/design/` | The overlay names it as the project's records directory, as template-go does. Base renders no records directory into projects (its own `docs/decisions/` is its repository's), so there is no clash. The overlay's `0000-template.md` replaces the project's; the project's `README.md` index and records stay |
 | `scripts/` | Base's and the overlay's. Inside the packages directory nothing is added |
 | `REVIEW.md`, the driver, packages, tests | The project's, untouched |
@@ -213,28 +248,42 @@ theme and bar tooling, launchers, the desktop-tools version pin and the `pass`/G
 **What is the template's:** the checks and how they run, the test isolation, the agent rules for a stow
 repository, the record template, the PR checklist, and the CI wiring.
 
-**Adoption for dotfiles**, by its owner, as one reviewed PR, after the `pkgs/` move is committed on `main`:
+**Adoption for dotfiles**, by its owner, as one reviewed PR. **Preconditions**, all of them: the move
+under `pkgs/` is complete on `main`, not just started; everything that names the old package paths is
+updated with it (on `main` today the driver, the hook files, `.gitmodules`, `.gitignore`, several scripts
+and library modules, and every test name `shell/` or `desktop/`, and one test scans
+`git ls-files -- shell desktop`); a restow from the new layout has been verified on a host; and the live
+checkout is clean and not diverged from `origin/main`.
 
 1. A worktree off `origin/main`, never the live checkout (its owner edits that by hand).
 2. `uvx copier copy --trust --skip-tasks gh:andronics/template-base <worktree>`, with the answers above;
    then the same for template-stow. `--skip-tasks`: base's bootstrap would try to install pre-commit
    (section 7). Say no to overwriting `README.md`.
-3. Move the old `CLAUDE.md` out before it's replaced: its hard rules into `AGENTS.md`'s project section
-   (about 2,700 characters are left there, section 7), its reference material into `README.md` or
-   `docs/` pages that `AGENTS.md` points to.
-4. Carry the old `.gitignore`'s lines below the overlay's marker.
+3. Move the old `CLAUDE.md` out before it's replaced. **Decided by dotfiles' owner:** `AGENTS.md`'s project
+   section gets only the hard rules (about 2,700 characters are left there, section 7): edit the
+   repository, not `$HOME`; the packages and profiles; never commit a git-crypt file unencrypted, never
+   bypass the commit gate, never re-initialise git-crypt, nothing behind git-crypt that shell startup
+   reads; never pull or stash in the live checkout; a new file needs its link on stowed hosts; the shell
+   library's command wrappers stay thin; one program alone talks to the status bar; no agent names are
+   written into the files; tmux in tests always with `-L` or `-S`. The reference material goes to
+   `docs/` pages that `AGENTS.md` points to, not to `README.md`.
+4. Carry the old `.gitignore`'s lines below the overlay's marker, rewriting each package path for `pkgs/`.
 5. Run the full-history secret scan. Any findings it reports in the project's existing history are
    handled by section 7's rule before anything else, and a live credential stops the adoption. Mark the
-   one line the personal-data guard flags (public DNS resolvers) with `personal-data: ok`;
-   mark the tmux test `stow-test: local-only`; set `[lint]` and `[tests]` in `.stow-packages.toml`.
+   one line the personal-data guard flags (public DNS resolvers) with `personal-data: ok`; mark the tmux
+   test `stow-test: local-only`; check the seeded `[stow]`, `[lint]` and `[tests]` against the driver
+   and the tree.
 6. Run `sh scripts/checks.sh`, `sh scripts/stow-lint.sh`, `python3 scripts/stow-dry-run.py` and
-   `python3 scripts/stow-tests.py` in the worktree; fix what fails before the PR, or say why not.
+   `python3 scripts/stow-tests.py` in the worktree. Then prove the test suite in a clean container of the
+   CI image with only `[tests] apt` installed, so the list is complete (the tests may need more than
+   `zsh`). Fix what fails before the PR, or say why not.
 7. The PR. Its owner points branch protection at `ci`; the held lint PR is closed as superseded
    (open question 3); the update and release Apps are installed on the repository (Stephen's step).
-8. After the merge, on each host: pull with a clean tree and no auto-stash, then check what must keep
-   working: zsh starts (`time zsh -ic exit`), the generated coordinator launchers, the status bar,
-   lock-on-sleep, `./dotfiles check-crypt` and `git config core.hooksPath`. The PR changes no package
-   file except the guard's one comment, so no restow is needed.
+8. After the merge, on each host, with a clean tree: `git fetch`, then `git merge --ff-only origin/main`,
+   never `git pull`. Then check what must keep working: zsh starts (`time zsh -ic exit`), the generated
+   coordinator launchers, the status bar, lock-on-sleep, `./dotfiles check-crypt` and
+   `git config core.hooksPath`. The PR changes no package file except the guard's one comment, so no
+   restow is needed.
 
 Rollback: revert the PR. Nothing in `$HOME` was changed by it.
 
@@ -280,7 +329,9 @@ Checked against base `v2.6.0`:
 ### 8. What `.agents/stack.md` says
 
 In order, tersely: the layout and `.stow-packages.toml`; edit the repository, never `$HOME`; never run
-the driver, `stow` (except through the dry-run script) or a package's hook files; never unlock, lock or
+the driver, `stow` (except through the dry-run script) or a package's hook files, unless the project's
+rules say otherwise (its own read-only driver commands, such as a crypt check or regenerating completions,
+are the project's to allow); never unlock, lock or
 init git-crypt, read an encrypted file's plaintext, or commit a marked file unencrypted; never fetch
 private submodules or read their contents; work in a worktree, never stash or auto-stash in a live
 checkout; a test is standalone, isolated as section 5 says, and never touches a running service
@@ -303,12 +354,15 @@ removes files in a package, the PR says what each host must restow.
 4. **The checks PR:** `stow-check.py` and `20-stow.sh`, tested on fixture repositories made in a
    temporary directory: a marked file with git-crypt's header passes and one without fails, in `HEAD`, in
    the index and in one commit of a range; a marked `.gitattributes` fails; a dangling tracked link
-   fails; an unindexed record fails; an unlisted root directory fails. No key anywhere: a "ciphertext"
+   fails; an unindexed record fails; an unlisted root directory fails; a commit that drops a
+   `filter=git-crypt` pattern and adds the plaintext file fails, with and without the removal marker;
+   a populated submodule's files never appear in any output. No key anywhere: a "ciphertext"
    blob is any bytes after the header.
 5. **The stack CI PR:** `stack-ci.yml`, `stow-lint.sh`, `stow-dry-run.py`, `stow-tests.py`. Fixtures prove
    two packages in one profile claiming one target fail; a hook file that would be linked fails; a test
-   that would reach `$HOME` writes into the temporary one; a test that calls tmux can't see a running
-   server; a hanging test is stopped at its timeout; `local-only` skips in CI only; a shellcheck warning
+   that would reach `$HOME` writes into the temporary one; a variable set by the caller and not in the
+   allowlist is absent inside a test; the tmux shim refuses a call without `-L` or `-S`, cleanup included,
+   and a test can't reach a running server even with `TMUX_TMPDIR` pointing at a missing directory; a hanging test is stopped at its timeout; `local-only` skips in CI only; a shellcheck warning
    fails only in a changed file. The template repository's CI runs each rendered variant's Definition of
    done, so the jobs are proven before any project uses them.
 6. **The doctor PR:** tested with `HOME` set to a fixture home, never a real one.
@@ -383,5 +437,8 @@ The arbiter's:
    adoption.
 8. **Ratcheted shellcheck** (errors everywhere, warnings in changed files). Recommended: yes; no bulk fix.
 9. **`personal_data_guard` on for dotfiles.** Recommended: yes; one line to mark.
-10. **Where dotfiles' `CLAUDE.md` content goes:** recommended: the hard rules into `AGENTS.md`'s project
-    section, the rest into `README.md` or `docs/`. dotfiles' owner decides the split.
+Answered:
+
+10. **Where dotfiles' `CLAUDE.md` content goes:** decided by dotfiles' owner: only the hard rules go into
+    `AGENTS.md`'s project section, and the reference material into `docs/` pages (section 6, adoption
+    step 3).
