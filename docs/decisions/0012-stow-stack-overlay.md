@@ -223,8 +223,9 @@ repository, the record template, the PR checklist, and the CI wiring.
    (about 2,700 characters are left there, section 7), its reference material into `README.md` or
    `docs/` pages that `AGENTS.md` points to.
 4. Carry the old `.gitignore`'s lines below the overlay's marker.
-5. Allow-list the findings already in public history in `.gitleaks.toml` (section 7), each entry saying
-   why; mark the one line the personal-data guard flags (public DNS resolvers) with `personal-data: ok`;
+5. Run the full-history secret scan. Any findings it reports in the project's existing history are
+   handled by section 7's rule before anything else, and a live credential stops the adoption. Mark the
+   one line the personal-data guard flags (public DNS resolvers) with `personal-data: ok`;
    mark the tmux test `stow-test: local-only`; set `[lint]` and `[tests]` in `.stow-packages.toml`.
 6. Run `sh scripts/checks.sh`, `sh scripts/stow-lint.sh`, `python3 scripts/stow-dry-run.py` and
    `python3 scripts/stow-tests.py` in the worktree; fix what fails before the PR, or say why not.
@@ -263,10 +264,14 @@ Checked against base `v2.6.0`:
 - **No change: gitleaks on a public repository with git-crypt files and private submodules.** Checkout
   doesn't fetch submodules (`submodules: false`, the default), and the scan sees a gitlink as one line.
   Encrypted blobs are binary to `git log -p`, so they yield no findings. A plaintext blob is scanned like
-  any other file. Findings already in dotfiles' public history would fail the full-history scans (on a
-  push to `main`, nightly under 0007, locally). They go in `.gitleaks.toml` as narrow entries (commit
-  and path together, `condition = "AND"`), which 0006 allows. The build confirms gitleaks 8.30 honours
-  that, and falls back to a fingerprint `.gitleaksignore` with an amendment to 0006 if it doesn't.
+  any other file. Any findings the scan reports in a project's existing history fail the full-history
+  scans (on a push to `main`, nightly under 0007, locally), whatever the stack. **The rule:** a finding is
+  allow-listed only once its owner has confirmed it is a false positive, or the credential is revoked or
+  rotated. Allow-listing never stands in for rotation, and a live credential blocks adoption until it is
+  revoked or rotated. An allowed finding goes in `.gitleaks.toml` as a narrow entry (commit and path
+  together, `condition = "AND"`) saying which of the two it is, which 0006 allows. The build confirms
+  gitleaks 8.30 honours that, and falls back to a fingerprint `.gitleaksignore` with an amendment to
+  0006 if it doesn't.
 - **No change: the personal-data guard.** Run on dotfiles' tree, it flags only one line (two public DNS
   resolvers). It skips encrypted files as binary, and a submodule's empty directory as unreadable.
 - **No change: the runner guard.** A public repository runs hosted whatever `CI_RUNNER` says; the stack
@@ -360,8 +365,8 @@ Stephen's:
    until it is committed on `main`, with `packages_dir = "pkgs"`. If not, the driver must skip `scripts/`
    before adoption.
 3. **The held lint PR in dotfiles:** recommended to keep holding it, and close it as superseded when the
-   adoption PR merges. Its baseline becomes `.gitleaks.toml` entries, and its `-S error` floor becomes
-   the overlay's floor. Merging it first adds a second workflow to delete later.
+   adoption PR merges. Its `-S error` floor becomes the overlay's floor, and base's secret scan replaces
+   its gitleaks job. Merging it first adds a second workflow to delete later.
 4. **dotfiles' licence** (base asks; a public repository with no licence today). Recommended:
    Proprietary, which changes nothing about who may reuse it; MIT if you want it reusable.
 
@@ -371,8 +376,11 @@ The arbiter's:
    where `core.hooksPath` is unset.
 6. **The doctor reads the real home, by hand only.** Recommended: yes, read-only. It is the only way to
    see failure classes 1, 2 and 5 on a live machine, and nothing runs it automatically.
-7. **History findings as `.gitleaks.toml` entries (commit and path), not a new baseline mechanism in
-   base.** Recommended: yes, with `.gitleaksignore` and an 0006 amendment as the fallback.
+7. **Any findings the scan reports in a project's existing history: section 7's rule, then narrow
+   `.gitleaks.toml` entries (commit and path), with no new mechanism in base.** Recommended: yes, with
+   `.gitleaksignore` and an 0006 amendment as the fallback. Allow-listing follows a confirmed false
+   positive or a revoked or rotated credential, never stands in for rotation, and a live one blocks
+   adoption.
 8. **Ratcheted shellcheck** (errors everywhere, warnings in changed files). Recommended: yes; no bulk fix.
 9. **`personal_data_guard` on for dotfiles.** Recommended: yes; one line to mark.
 10. **Where dotfiles' `CLAUDE.md` content goes:** recommended: the hard rules into `AGENTS.md`'s project
