@@ -97,7 +97,11 @@ not change what it means.
 5. **Tests** in `tests/test_base.py`: a rendered project's `AGENTS.md` shows each rule, and the hook's
    advice no longer says every issue is drafted for the user to confirm.
 
-6. **Budget:** neither the 9,000-character budget nor the skeleton's 75% share is raised by this record.
+6. **Budget** (decided by Stephen, 2026-12-04, in the platform coordinator's session): the 9,000-character
+   budget and the skeleton's 75% share (6,750) are unchanged. The build makes room by tightening base's
+   existing `AGENTS.md` text, keeping every existing rule's meaning, measured per stack, so that each
+   stack's skeleton (`AGENTS.md` plus its `.agents/stack.md`) stays within 6,750. Only if that is not
+   enough are the stacks' `.agents/stack.md` files trimmed; that is overlay work, agreed before it starts.
 
 ### What this supersedes
 
@@ -118,6 +122,8 @@ not change what it means.
 - **Filing without confirmation in any repository:** in someone else's tracker the agent speaks for the
   user. Rejected; drafting stays there.
 - **Review until a round finds nothing:** doesn't end (Context, 3). Rejected.
+- **A budget review record, raising the budget or the skeleton's 75% share, to fit the rules:** takes the
+  room from projects' own rules. Not chosen; base's existing text is tightened instead.
 - **#73's "abbreviation, one-line definition and a test" for every principle:** tightened to "in full and
   say what it means", which carries the meaning in fewer characters.
 
@@ -129,16 +135,16 @@ not change what it means.
   is 2,925 characters and `.agents/stack.md` 52 (stub) to 3,484 (python). The wording above adds about 995,
   taking the code stacks' skeletons to about 7,060 (typescript-cli) to 7,400 (python): under the 9,000
   budget that `scripts/checks.sh` enforces, over the 6,750 share. Base's headroom test renders only the stub
-  (about 3,970) and passes. The build must fit 6,750 for every stack (see Open questions).
+  (about 3,970) and passes. So the build tightens base's existing text by about 650 characters (Decision,
+  6), and its PR reports each stack's skeleton before and after; a stack still over 6,750 then needs its
+  overlay to trim `.agents/stack.md`, agreed first.
 - The code overlays' project wiki (`docs/wiki/Contributing.md.jinja`) says an assistant that asks "still
   waits for your answer": still true for what it asks, but the overlays may want a line on what it now
   chooses itself. Their change, not base's.
 - Rollback: revert the build PR; projects return to the old text on their next update.
 
-## Open questions
+## Resolved questions
 
-1. **How does the build fit 6,750?** Not a change to the four rules; it must be settled before the build
-   merges. Options: (a) tighten base's existing `AGENTS.md` text by about 650 characters; (b) the code
-   overlays trim `.agents/stack.md`; (c) a budget review record, as project-template's 0006 asks when the
-   skeleton reaches 6,750. Recommendation: (a) first, measured per stack, then (b) for what remains; (c)
-   only if neither frees enough without losing a rule.
+1. **How does the build fit 6,750?** Decided by Stephen, 2026-12-04: tighten base's existing `AGENTS.md`
+   text first, measured per stack; trim the stacks' `.agents/stack.md` only if that is not enough
+   (Decision, 6). A budget review raising either number was not chosen.

@@ -59,3 +59,4 @@ left gets a line here or an issue.
 - Agents opening PRs or changing code in another repository, even one the user owns: the code lands outside its owners' review; an issue instead, which the agent files itself when the user owns the repository ([0010](docs/decisions/0010-agent-working-rules.md))
 - Agents filing issues without the user's confirmation in repositories the user doesn't own: there the agent speaks for the user ([0010](docs/decisions/0010-agent-working-rules.md))
 - Agents reviewing their own change until a round finds nothing: a thorough review always finds something; one round, a third only with the user's yes (#74, [0010](docs/decisions/0010-agent-working-rules.md))
+- Raising the context budget or the skeleton's 75% share to fit 0010's agent rules: takes the room from projects' own rules; base's existing `AGENTS.md` text is tightened instead ([0010](docs/decisions/0010-agent-working-rules.md))
