@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.6.0](https://github.com/andronics/template-base/compare/v2.5.0...v2.6.0) (2026-12-04)
+
+
+### ✨ Features
+
+* **agents:** rules for briefing, acting through issues, review loops and choosing ([#78](https://github.com/andronics/template-base/issues/78)) ([d589eba](https://github.com/andronics/template-base/commit/d589eba03c38907dc85f7387f4cfb48fa58bf673))
+
+
+### 📚 Documentation
+
+* **decisions:** approve 0010, agent rules for briefing, issues, review loops and choosing ([#76](https://github.com/andronics/template-base/issues/76)) ([819797b](https://github.com/andronics/template-base/commit/819797bea33cfa987cd7befcd56865f0f82ef2c0))
+
 ## [2.5.0](https://github.com/andronics/template-base/compare/v2.4.1...v2.5.0) (2026-12-01)
 
 
