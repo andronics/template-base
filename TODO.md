@@ -55,3 +55,7 @@ left gets a line here or an issue.
 - Reading the pacman database's files directly: reimplements libalpm's format, and its version changes ([0009](docs/decisions/0009-ci-speed-and-safety-defaults.md))
 - One `pacman:` key for every job: the Test job would check runtime packages it doesn't need, and the Integration job couldn't tell which apt list a pacman name stands for ([0009](docs/decisions/0009-ci-speed-and-safety-defaults.md))
 - No pacman check, or a runner with `apt-get` for projects that list packages: each leaves them held until a different runner exists ([0009](docs/decisions/0009-ci-speed-and-safety-defaults.md))
+- A "Don't let process get in the way" section in projects' `AGENTS.md` ("cut steps, questions and checks"): reads as leave to drop a safeguard; How to work rule 4 and the "Weaken a check" line instead (#75, [0010](docs/decisions/0010-agent-working-rules.md))
+- Agents opening PRs or changing code in another repository, even one the user owns: the code lands outside its owners' review; an issue instead, which the agent files itself when the user owns the repository ([0010](docs/decisions/0010-agent-working-rules.md))
+- Agents filing issues without the user's confirmation in repositories the user doesn't own: there the agent speaks for the user ([0010](docs/decisions/0010-agent-working-rules.md))
+- Agents reviewing their own change until a round finds nothing: a thorough review always finds something; one round, a third only with the user's yes (#74, [0010](docs/decisions/0010-agent-working-rules.md))
