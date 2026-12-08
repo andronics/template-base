@@ -14,7 +14,7 @@ name: Pin bumps
 
 on:
   schedule:
-    - cron: '23 2 * * 0' # Sunday, inside the preset's "before 4am on sunday"
+    - cron: '23 2 * * 0' # Sunday: the only schedule, the preset's is "at any time"
   workflow_dispatch:
   workflow_call:
     secrets:
