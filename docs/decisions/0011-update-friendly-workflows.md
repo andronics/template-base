@@ -2,7 +2,7 @@
 
 <!-- Add a line for this record to the index in docs/decisions/README.md (CI checks). -->
 
-Status: Proposed
+Status: Implemented
 Date: 2026-12-08
 Authors: Stephen Cox
 
@@ -254,3 +254,10 @@ they can be edited or undone there before it merges.
    ownership rule.
 6. **The `pyproject.toml` version conflict** (template-python renders `version = "0.0.0"` in a line
    release-please owns). *Recommended: out of this record;* a question for template-python.
+
+## Change log
+
+| Date | Change |
+|---|---|
+| 2026-12-08 | Proposed. |
+| 2026-12-08 | Implemented by PR 83 (merged 2026-12-08), released in template-base 2.7.0 (release PR 81, merged 2026-12-08). |
