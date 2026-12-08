@@ -46,7 +46,8 @@ _message_after_copy: |
     A recopy: run sh scripts/post-update.sh, restore your edits from git diff and commit.
 
 _message_after_update: |
-  Next: resolve any <<<<<<< markers, run sh scripts/post-update.sh, review git diff and commit.
+  Next: run sh scripts/post-update.sh (it takes the template's side in conflicts in its own workflows and scripts),
+  resolve any <<<<<<< markers left, review git diff and commit.
 
 # ---------------------------------------------------------------- questions
 

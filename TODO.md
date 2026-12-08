@@ -8,6 +8,7 @@ left gets a line here or an issue.
 
 - Remove the legacy App secret names (`PIN_BUMP_APP_*`, `SCOUT_APP_*`) and the shim (`legacy-*` inputs of `.github/actions/app-token`, the `legacy` argument of `includes/github/app-token.yml.jinja`, `PIN_BUMP_APP_PRIVATE_KEY` in `pin-bumps.yml`'s `workflow_call`) in template-base's next major, once every template repository and project has set `UPDATE_APP_*` / `BRAIN_PULL_APP_*`, deleted the old names and taken a base release with the shim; the action's "legacy secret names" warning finds the stragglers ([0004](docs/decisions/0004-app-token-minting.md)).
 - Renovate for the template repos' own `uv.lock` in the `chore(deps)` group, after pins have run for a few weeks ([0002](docs/decisions/0002-template-pin-bumps.md), open question 5).
+- Revisit Dependabot `exclude-paths` for template-owned workflows only if the pin rule in `scripts/owned-conflicts.py` proves noisy, after a test repository shows it excludes single workflow files for `github-actions` ([0011](docs/decisions/0011-update-friendly-workflows.md), open question 4).
 
 ## Decided against (don't re-propose without reading this first)
 

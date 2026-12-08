@@ -22,7 +22,7 @@ Base always goes first: the overlay reads its answers from `.copier-answers.base
 | One required check | `base-ci.yml`'s `ci` job gathers the secret scan, `scripts/checks.sh`, actionlint and the stack's `stack-ci.yml` |
 | The contract | `scripts/checks.d/00-base.sh` fails without exactly one stack overlay, a slot, a base entry in a composite file (the gitleaks hook, `private/`, the PR template's "Template problem found?" item, the issue-form security link, the `gh` allow and the release/repo-delete/repo-archive denies), an owner's answers file, a template-marked drop-in kept out of the project's `9N-project-*` names, or inside the context budget |
 | Project-owned files | Seeded once, never updated (`_skip_if_exists`): `.github/repository.toml`, and `.gitleaks.toml`, the project's secret-scan allow-list, which extends base's `.gitleaks.base.toml` ([0006](docs/decisions/0006-project-gitleaks-allow-list.md)); `scripts/post-update.sh` migrates a file from before it, and `00-base.sh` fails if it doesn't extend it |
-| Updates | `template-update.yml` updates base, then the stack overlay, then feature overlays by name: one PR per template, then `scripts/post-update.sh`. Conflicts stay inline, are listed in the PR, and fail `00-base.sh` until resolved. A change to `.github/workflows/` needs the update role's App (`UPDATE_APP_CLIENT_ID` and `UPDATE_APP_PRIVATE_KEY`, with `workflows`; the legacy `PIN_BUMP_APP_*` still work until the next major, [0004](docs/decisions/0004-app-token-minting.md)); with the release App or `GITHUB_TOKEN` it opens a "run locally" issue instead |
+| Updates | `template-update.yml` updates base, then the stack overlay, then feature overlays by name: one PR per template, then `scripts/post-update.sh`. Conflicts in template-owned workflows and scripts resolve to the template's side ([0011](docs/decisions/0011-update-friendly-workflows.md)); any other stays inline, is listed in the PR, and fails `00-base.sh` until resolved. A change to `.github/workflows/` needs the update role's App (`UPDATE_APP_CLIENT_ID` and `UPDATE_APP_PRIVATE_KEY`, with `workflows`; the legacy `PIN_BUMP_APP_*` still work until the next major, [0004](docs/decisions/0004-app-token-minting.md)); with the release App or `GITHUB_TOKEN` it opens a "run locally" issue instead |
 
 The Definition of done in every project is `sh scripts/checks.sh` plus the Docker secret scan.
 
@@ -56,6 +56,18 @@ and a value that isn't a number fails the run before it starts. The scheduled te
 limits instead. `ci` writes every job's queued time, run time, share of the limit and slowest step to the
 run summary (`scripts/ci-timing.py`), and warns on a job that reached 70% of its limit; it never changes
 the result. The contract (`00-base.sh`) warns, for now, on any job with `runs-on` and no `timeout-minutes`.
+
+## Updates and conflicts
+
+`copier update` replays a project's edits onto the new render and leaves `<<<<<<< before updating` markers where
+both changed the same lines. In a **template-owned** workflow or script (the `Template-owned:` marker in the first
+12 lines, under `.github/workflows/` or `scripts/`) the template's side wins: `scripts/owned-conflicts.py`, the
+first step of `scripts/post-update.sh`, takes it, except that an action pin the project had already moved to a
+higher version keeps the project's SHA and version. The update PR's "Taken from the template" section lists the
+project's lines it dropped and the pins it kept. A deliberate change to such a file belongs in a variable
+(`CI_RUNNER`, `CI_TIMEOUT_MINUTES`), a drop-in or the project's own workflow. Any other file, and any conflict it
+can't read with certainty, is left inline for a person
+([0011](docs/decisions/0011-update-friendly-workflows.md)).
 
 ## Versions
 
