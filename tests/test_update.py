@@ -414,3 +414,123 @@ def test_gitleaks_project_entries_never_conflict(tmp_path: Path) -> None:
     assert gitleaks.read_text() == edited
     assert "Cargo\\.lock" in (project / ".gitleaks.base.toml").read_text()
     assert_clean(project)
+
+
+# Decision 0011: a template-owned file's conflicts resolve to the template's side.
+
+GUARDED = "runs-on: ${{ github.event.repository.private && vars.CI_RUNNER || 'ubuntu-latest' }}"
+UNGUARDED = "runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}"
+LIMIT = "timeout-minutes: ${{ fromJSON(vars.CI_TIMEOUT_MINUTES || '15') }}"
+SETUP_UV = "astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3"
+CI_PATH = ".github/workflows/base-ci.yml"
+TITLE_PATH = ".github/workflows/pr-title.yml"
+
+
+def pin(version: str, sha: str = "0" * 40) -> str:
+    return f"astral-sh/setup-uv@{sha} # v{version}"
+
+
+def conflicted_update(tmp_path: Path, path: str, old: str, ours: str, theirs: str) -> tuple[Path, Path]:
+    """The project changes `old` to `ours` in `path`, base v1.0.1 to `theirs`; the update is left unresolved."""
+    base, _, project = stacked(tmp_path)
+    file = project / path
+    assert old in file.read_text()
+    file.write_text(file.read_text().replace(old, ours))
+    commit(project)
+    release(base, "v1.0.1", f"template/{path}.jinja" if path.endswith("-ci.yml") else f"template/{path}", old, theirs)
+    update(project, ".copier-answers.base.yml")
+    assert sh("git", "ls-files", "-u", cwd=project), "expected Copier to leave an unmerged entry"
+    return base, project
+
+
+def test_a_hand_edited_runs_on_takes_the_templates_side(tmp_path: Path) -> None:
+    """The unguarded switch against base's guard and a new limit: the template's lines, nothing unmerged,
+    nothing left for stage-conflicts.sh, checks pass, and the report names the dropped line."""
+    old = f"    {GUARDED}\n    {LIMIT}\n"
+    new_limit = LIMIT.replace("'15'", "'20'")
+    _, project = conflicted_update(tmp_path, TITLE_PATH, old, f"    {UNGUARDED}\n    {LIMIT}\n",
+                                   f"    {GUARDED}\n    {new_limit}\n")  # fmt: skip
+    assert "<<<<<<<" in (project / TITLE_PATH).read_text()
+    report = tmp_path / "owned-conflicts.md"
+    out = sh("sh", "scripts/post-update.sh", cwd=project, env={"OWNED_CONFLICTS_REPORT": str(report)})
+    text = (project / TITLE_PATH).read_text()
+    assert f"    {GUARDED}\n    {new_limit}\n" in text and UNGUARDED not in text
+    assert sh("git", "ls-files", "-u", cwd=project) == ""
+    assert sh("sh", "scripts/stage-conflicts.sh", cwd=project) == ""
+    assert f"`{TITLE_PATH}`" in out and UNGUARDED in out and "the project's lines dropped" in out
+    assert out.rstrip().endswith("post-update done") and report.read_text() == out.removesuffix("post-update done\n")
+    assert_clean(project)
+    # A second run changes nothing and says nothing.
+    status = sh("git", "status", "--porcelain", cwd=project)
+    assert post_update(project) == ["post-update done"]
+    assert sh("git", "status", "--porcelain", cwd=project) == status
+
+
+PINS = {
+    "a newer project pin": (pin("10.4.0", "1" * 40), pin("10.3.4", "2" * 40), pin("10.4.0", "1" * 40), True),
+    "an older project pin": (pin("10.3.0", "1" * 40), pin("10.3.4", "2" * 40), pin("10.3.4", "2" * 40), False),
+    "the same version, another SHA": (pin("10.3.4", "1" * 40), pin("10.3.4", "2" * 40), pin("10.3.4", "2" * 40), False),
+    "no version comment": (f"astral-sh/setup-uv@{'1' * 40}", pin("10.3.4", "2" * 40), pin("10.3.4", "2" * 40), False),
+    "a ref that is not a SHA": (
+        "astral-sh/setup-uv@v10.4.0 # v10.4.0",
+        pin("10.3.4", "2" * 40),
+        pin("10.3.4", "2" * 40),
+        False,
+    ),
+    "the action twice on the project's side": (
+        pin("10.4.0", "1" * 40) + "\n      - uses: " + pin("10.5.0", "3" * 40),
+        pin("10.3.4", "2" * 40),
+        pin("10.3.4", "2" * 40),
+        False,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(PINS))
+def test_pin_rule(tmp_path: Path, case: str) -> None:
+    """The project's pin against the template's pin and its new env: line: the template's lines, and the
+    project's SHA and comment only when its version is strictly higher."""
+    ours, theirs, wanted, kept = PINS[case]
+    old = f"      - uses: {SETUP_UV}\n        env:\n          UV_PYTHON_INSTALL_DIR"
+    _, project = conflicted_update(
+        tmp_path, CI_PATH, old, f"      - uses: {ours}\n        env:\n          UV_PYTHON_INSTALL_DIR",
+        f"      - uses: {theirs}\n        env:\n          UV_NO_PROGRESS: '1'\n          UV_PYTHON_INSTALL_DIR",
+    )  # fmt: skip
+    out = sh("sh", "scripts/post-update.sh", cwd=project)
+    text = (project / CI_PATH).read_text()
+    assert f"      - uses: {wanted}\n        env:\n          UV_NO_PROGRESS: '1'\n" in text
+    assert ("Kept the project's newer pin of `astral-sh/setup-uv`: v10.4.0 (the template has v10.3.4)" in out) is kept
+    assert sh("git", "ls-files", "-u", cwd=project) == ""
+    assert_clean(project)
+
+
+def test_a_marker_the_project_removed_leaves_the_conflict(tmp_path: Path) -> None:
+    """A file the project has made its own is never resolved: the markers stay, stage-conflicts.sh lists it."""
+    base, _, project = stacked(tmp_path)
+    file = project / TITLE_PATH
+    first = file.read_text().splitlines()[0]
+    assert "Template-owned: template-base" in first
+    ours = file.read_text().replace(first, "# Ours now.").replace(GUARDED, UNGUARDED)
+    file.write_text(ours)
+    commit(project)
+    release(
+        base,
+        "v1.0.1",
+        f"template/{TITLE_PATH}",
+        f"{GUARDED}\n    {LIMIT}",
+        f"{GUARDED}\n    {LIMIT.replace('15', '20')}",
+    )
+    update(project, ".copier-answers.base.yml")
+    out = sh("sh", "scripts/post-update.sh", cwd=project)
+    assert "<<<<<<<" in file.read_text() and "# Ours now." in file.read_text()
+    assert f"`{TITLE_PATH}`: no Template-owned marker" in out
+    assert sh("sh", "scripts/stage-conflicts.sh", cwd=project).splitlines() == [TITLE_PATH]
+
+
+def test_a_clean_update_reports_nothing(tmp_path: Path) -> None:
+    base, _, project = stacked(tmp_path)
+    release(base, "v1.0.1", "template/CLAUDE.md.jinja", "@AGENTS.md", "@AGENTS.md\n")
+    update(project, ".copier-answers.base.yml")
+    report = tmp_path / "owned-conflicts.md"
+    assert sh("python3", "scripts/owned-conflicts.py", cwd=project, env={"OWNED_CONFLICTS_REPORT": str(report)}) == ""
+    assert post_update(project) == ["post-update done"] and not report.exists()
