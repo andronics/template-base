@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.7.0](https://github.com/andronics/template-base/compare/v2.6.0...v2.7.0) (2026-12-08)
+
+
+### ✨ Features
+
+* take the template's side in conflicts in template-owned files (0011) ([#83](https://github.com/andronics/template-base/issues/83)) ([69237c6](https://github.com/andronics/template-base/commit/69237c63666e879aee57363f23935b44599481b4))
+
+
+### 🐛 Bug Fixes
+
+* **renovate:** run whenever the workflow runs ([#82](https://github.com/andronics/template-base/issues/82)) ([90d9404](https://github.com/andronics/template-base/commit/90d94049c6490b4b2fe64b03012f3c2b8228125c))
+
+
+### 📚 Documentation
+
+* **decisions:** 0011 update-friendly workflows ([#80](https://github.com/andronics/template-base/issues/80)) ([e68deb7](https://github.com/andronics/template-base/commit/e68deb7e93aaeb6efc3f27a6a7b2b8099298881a))
+
 ## [2.6.0](https://github.com/andronics/template-base/compare/v2.5.0...v2.6.0) (2026-12-04)
 
 
