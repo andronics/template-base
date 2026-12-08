@@ -76,9 +76,18 @@ def test_pin_bumps_triggers() -> None:
     """Weekly and by hand for template-base; `workflow_call` for every other template repository."""
     on = workflow()[True]  # PyYAML reads the `on:` key as True
     assert set(on) == {"schedule", "workflow_dispatch", "workflow_call"}
-    assert on["schedule"][0]["cron"].split()[-1] == "0", "Sunday, inside the preset's schedule"
+    assert on["schedule"][0]["cron"].split()[-1] == "0", "Sunday: the workflow's cron is the schedule"
     assert set(on["workflow_call"]["secrets"]) == {PRIVATE_KEY, LEGACY_KEY}
     assert workflow()["permissions"] == {}
+
+
+def test_preset_has_no_window_of_its_own() -> None:
+    """The called workflow's cron is the only schedule (template-python record 0013): GitHub starts it hours late."""
+    text = (ROOT / PRESET).read_text()
+    assert re.search(r"^\s*schedule:\s*\['at any time'\],", text, re.M), "the preset's schedule is `at any time`"
+    assert "before 4am" not in text
+    assert len(workflow()[True]["schedule"]) == 1, "one cron, in the workflow"
+    assert json.loads((ROOT / "renovate.json").read_text()).get("schedule") is None
 
 
 def test_renovate_json_extends_the_preset() -> None:

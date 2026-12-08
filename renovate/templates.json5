@@ -100,9 +100,10 @@
     minimumReleaseAge: 'never',
   },
 
-  // Early Sunday, so a merged fix(deps) can be released before projects' template-update.yml runs
-  // on Monday 06:00 UTC. pin-bumps.yml's cron is inside this window.
-  schedule: ['before 4am on sunday'],
+  // Whenever the workflow runs: the calling workflow's cron is the only schedule. GitHub starts a
+  // scheduled run hours late, so a window here made every scheduled run a no-op (template-python
+  // record 0013). A repository's own renovate.json may still narrow it.
+  schedule: ['at any time'],
   automerge: false,
   dependencyDashboard: false,
 

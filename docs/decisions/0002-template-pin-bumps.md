@@ -99,7 +99,8 @@ own Template CI already checks: it renders every variant and runs the checks.
     `chore(deps): bump repository pins` (no release). One tool pinned in both lands in both, in the same
     week, at the same version. Majors stay in the group (`separateMajorMinor: false`), so it's two PRs; a
     group with one update is titled after it (`fix(deps): bump astral-sh/setup-uv action to v10.3.4`).
-  - `schedule: ["before 4am on sunday"]`, so a merged bump can be released before projects'
+  - `schedule: ["before 4am on sunday"]` (since changed to `["at any time"]`, see the note under Open
+    questions), so a merged bump can be released before projects'
     `template-update.yml` runs on Monday 06:00 UTC. **No automerge**, no dependency dashboard issue.
 - **`.github/workflows/pin-bumps.yml`**, triggered by `schedule` (Sunday 02:23 UTC), `workflow_dispatch`
   and `workflow_call`. It mints the App token (`actions/create-github-app-token`, with `contents`,
@@ -243,6 +244,11 @@ Stephen accepted every recommendation.
    Stephen's review. A weekly grouped PR is one review.
 7. **Action inputs (`node-version: '24'` → `'26'`, Findings)?** **Excluded**: a `packageRules` entry
    disables `depType: uses-with`.
+
+**Note (2026-12-08), open question 4.** Template-python's record 0013 revisits it: the preset's Sunday
+window never matched the late start of GitHub's scheduled runs, so no scheduled run bumped a pin. The
+preset's `schedule` is now `["at any time"]` and the calling workflow's cron is the only schedule.
+Whether projects' Dependabot should exclude template-owned workflows is answered there, not here.
 
 ## Findings (dry run 2026-11-03)
 
