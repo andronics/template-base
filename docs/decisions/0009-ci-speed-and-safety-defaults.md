@@ -113,7 +113,7 @@ has a runner, and approval of outside contributors' runs:
   organisation, also its runner groups (`GET /orgs/{org}/actions/runner-groups`), where a group that allows
   public repositories and has runners counts as a runner on each public repository. A public repository with
   a runner is a failure. An endpoint it can't read is reported as unknown, never as a pass. It is read-only
-  and built as a check in this repository's `meta/platform` module. It runs on the access that exists: no
+  and built as a check in the platform coordinator's local `meta platform` module (`/pool/local/actors/platform/meta-module/platform`, outside any repository). It runs on the access that exists: no
   token gains a scope for it. Adding `admin:org` is the maintainer's hands-on step and a question of its
   own. What it can't read stays unknown.
 - **A public repository found with a runner** is reported to whoever keeps that repository and to the
@@ -226,7 +226,7 @@ variable form in base's CI jobs, and each overlay's tests in its own.
 **The duration check, before every release that turns limits on:** base's (rollout step 4) and each
 overlay's (step 5); the stack jobs are the slow ones. The platform checks recent job durations in the
 projects that will take that release, for the jobs that release limits. It is a read-only verb in
-`meta/platform` (the jobs API, as in section 5), and its results are kept outside this public repository.
+the platform coordinator's local `meta platform` module (the jobs API, as in section 5), and its results are kept outside this public repository.
 
 - **What it measures:** for each project and job, the longest run time over the job's runs of the last 30
   days that ended `success` or `failure`, on the runner the job will use after the update (the jobs API
