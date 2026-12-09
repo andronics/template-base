@@ -132,5 +132,14 @@
       groupName: 'template pins',
       semanticCommitType: 'fix',
     },
+    {
+      // Cap (record 0013): Renovate 45 migrates `dependencyDashboard: false` to an object, which
+      // `renovate-config-validator --strict` rejects, and this shared preset is read by templates
+      // still on Renovate 44. Lift the cap in one change that moves the preset and every template together.
+      description: 'Cap Renovate and its action at the current major until the preset is migrated for 45',
+      matchDepNames: ['renovate', 'renovatebot/github-action'],
+      matchUpdateTypes: ['major'],
+      enabled: false,
+    },
   ],
 }
