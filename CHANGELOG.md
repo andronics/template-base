@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.7.1](https://github.com/andronics/template-base/compare/v2.7.0...v2.7.1) (2026-12-08)
+
+
+### 📚 Documentation
+
+* **decisions:** mark 0011 update-friendly workflows Implemented ([#84](https://github.com/andronics/template-base/issues/84)) ([ca0a794](https://github.com/andronics/template-base/commit/ca0a7947e9c4ffcc00e4a3d5b8b855527603b553))
+
 ## [2.7.0](https://github.com/andronics/template-base/compare/v2.6.0...v2.7.0) (2026-12-08)
 
 
