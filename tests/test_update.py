@@ -19,6 +19,11 @@ from conftest import BASE, STUB
 from stacking import GIT, ROOT, checks, commit, copy, project_env, sh, stage
 
 EDIT = "A line the project added.\n"
+# Read from the source, so a pin bump (decision 0002) changes no test.
+SETUP_UV = re.search(
+    r"astral-sh/setup-uv@[0-9a-f]{40} # v[0-9.]+",
+    (ROOT / "template/.github/workflows/base-ci.yml.jinja").read_text(),
+)[0]
 
 
 def release(src: Path, tag: str, path: str, old: str, new: str) -> None:
@@ -155,7 +160,7 @@ def test_recopy_message(tmp_path: Path) -> None:
 def test_a_pin_the_project_bumped_first(tmp_path: Path) -> None:
     """Dependabot bumps a pin in a template-owned workflow; then base carries the same bump (decision 0002).
     The update merges the two identical changes: no conflict, and the project's edit is gone."""
-    old = "astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3"
+    old = SETUP_UV
     new = "astral-sh/setup-uv@0123456789abcdef0123456789abcdef01234567 # v10.3.4"
     base, _, project = stacked(tmp_path)
     workflow = project / ".github/workflows/base-ci.yml"
@@ -177,7 +182,7 @@ def test_a_conflict_is_staged_for_the_pr(tmp_path: Path) -> None:
     """The project and base change the same line (issue #33): Copier leaves the file unmerged in git's
     index, which blocks create-pull-request's checkout. stage-conflicts.sh stages it, markers and all,
     and names it; the checks then fail until the markers are resolved."""
-    old = "astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3"
+    old = SETUP_UV
     ours = "astral-sh/setup-uv@1111111111111111111111111111111111111111 # v10.3.4"
     theirs = "astral-sh/setup-uv@2222222222222222222222222222222222222222 # v10.4.0"
     base, _, project = stacked(tmp_path)
@@ -421,7 +426,6 @@ def test_gitleaks_project_entries_never_conflict(tmp_path: Path) -> None:
 GUARDED = "runs-on: ${{ github.event.repository.private && vars.CI_RUNNER || 'ubuntu-latest' }}"
 UNGUARDED = "runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}"
 LIMIT = "timeout-minutes: ${{ fromJSON(vars.CI_TIMEOUT_MINUTES || '15') }}"
-SETUP_UV = "astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3"
 CI_PATH = ".github/workflows/base-ci.yml"
 TITLE_PATH = ".github/workflows/pr-title.yml"
 
