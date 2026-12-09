@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.7.2](https://github.com/andronics/template-base/compare/v2.7.1...v2.7.2) (2026-12-09)
+
+
+### 🐛 Bug Fixes
+
+* **deps:** bump template pins ([#86](https://github.com/andronics/template-base/issues/86)) ([fd8748d](https://github.com/andronics/template-base/commit/fd8748d693b7ffc0d439a8cb4d7778f428dedc8e))
+
 ## [2.7.1](https://github.com/andronics/template-base/compare/v2.7.0...v2.7.1) (2026-12-08)
 
 
